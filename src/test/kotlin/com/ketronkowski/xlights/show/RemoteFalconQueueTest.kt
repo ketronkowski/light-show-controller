@@ -22,6 +22,13 @@ class RemoteFalconQueueTest {
     private val props = PreShowProperties(jukebox = PreShowProperties.JukeboxTest(pluginsUrl = "https://plugins.example/", showToken = "tok"))
 
     @Test
+    fun `tags each request driveway or live stream from via`() {
+        val q = RemoteFalconQueue.parse(json.readTree("""{"requests":[
+            {"sequence":"a","via":"GPS"},{"sequence":"b","via":"CODE"},{"sequence":"c","via":null},{"sequence":"d"}]}"""))
+        assertEquals(listOf("driveway", "stream", null, null), q.items.map { it.source })
+    }
+
+    @Test
     fun `reads the queue in order, with display names, PSAs and test requests marked`() {
         val body = json.readTree("""{"playingNow":"Song A","playingNext":"x","requests":[
             {"position":1,"sequence":"first","displayName":"First Song","ownerRequested":false,"song":true},

@@ -22,6 +22,9 @@ const num = (v, d = 0) => v == null ? '–' : Number(v).toFixed(d);
 
 function led(kind) { return el('span', { class: `sc-led ${kind || ''}` }); }
 
+// Where a request came from: the GPS check (driveway) or the live page's daily code.
+const SOURCE_LABEL = { driveway: 'Driveway', stream: 'Live stream' };
+
 // Remote Falcon's request queue, under Now playing. Null when it isn't configured.
 function queueBlock(q) {
   if (!q?.configured) return null;
@@ -32,7 +35,8 @@ function queueBlock(q) {
     el('h3', { class: 'sc-queue-title', text: `Up next (${items.length} queued)` }),
     el('ol', { class: 'sc-queue-list' }, items.map(it => el('li', {},
       el('span', { text: it.title }),
-      !it.song ? el('span', { class: 'sc-note', text: 'PSA' }) : it.owner ? el('span', { class: 'sc-note', text: 'test' }) : null))));
+      !it.song ? el('span', { class: 'sc-note', text: 'PSA' }) : it.owner ? el('span', { class: 'sc-note', text: 'test' }) : null,
+      it.source ? el('span', { class: `sc-src ${it.source}`, text: SOURCE_LABEL[it.source] || it.source }) : null))));
 }
 
 function renderNow(f, q) {

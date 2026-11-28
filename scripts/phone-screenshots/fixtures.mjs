@@ -29,6 +29,14 @@ export const showStatus = {
     name, ip: `192.168.6.${20 + i}`, reachable: i !== 7, live: i !== 7, plug: i < 5 ? null : 'Octa 5–8',
     maxMilliamps: 5000, milliamps: 1200 + i * 90, error: i === 7 ? 'timed out' : null,
   })),
+  queue: {
+    configured: true, playingNow: 'Carol of the Bells',
+    items: [
+      { title: 'Wizards in Winter', sequence: 'Wizards', owner: false, song: true, source: 'driveway' },
+      { title: 'Mad Russian', sequence: 'Mad Russian', owner: false, song: true, source: 'stream' },
+      { title: 'Dana-Farber PSA', sequence: 'Dana-Farber PSA', owner: true, song: false, source: null },
+    ],
+  },
 };
 
 export const showPlaylists = [

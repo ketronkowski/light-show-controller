@@ -132,8 +132,12 @@ data class QueueNow(
     val error: String? = null,
 )
 
-/** One queued request. [owner] = queued by the show (test request, managed PSA); [song] false for a PSA. */
-data class QueuedSong(val title: String, val sequence: String, val owner: Boolean = false, val song: Boolean = true)
+/**
+ * One queued request. [owner] = queued by the show (test request, managed PSA); [song] false for a PSA.
+ * [source] is driveway (passed the GPS check) or stream (the live page's daily code), or null when
+ * Remote Falcon didn't record it (owner items, check off, or a plugins API without the `via` field).
+ */
+data class QueuedSong(val title: String, val sequence: String, val owner: Boolean = false, val song: Boolean = true, val source: String? = null)
 
 data class StreamSample(val at: Instant, val viewers: Int?, val uploadMbps: Double?)
 
