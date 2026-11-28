@@ -38,6 +38,11 @@ class RemoteFalconQueue(
                     sequence = seq,
                     owner = r.path("ownerRequested").asBoolean(false),
                     song = r.path("song").asBoolean(true),
+                    source = when (text(r.path("via"))?.uppercase()) {
+                        "GPS" -> "driveway"
+                        "CODE" -> "stream"
+                        else -> null
+                    },
                 )
             } ?: emptyList()
             return QueueNow(configured = true, playingNow = text(n.path("playingNow")), items = items)

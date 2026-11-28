@@ -58,6 +58,9 @@ body.show-page { padding: 0 1rem calc(2rem + env(safe-area-inset-bottom)); }
 .sc-queue-list li { padding: 0.15rem 0; overflow-wrap: anywhere; }
 .sc-queue-list .sc-note { margin-left: 0.4rem; color: var(--text-dim); font-size: 0.78rem; }
 .sc-queue-empty { margin-top: 0.75rem; }
+.sc-src { margin-left: 0.5rem; font-size: 0.72rem; padding: 0 0.45rem; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.sc-src.driveway { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.sc-src.stream { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
 /* Meters */
 .sc-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
