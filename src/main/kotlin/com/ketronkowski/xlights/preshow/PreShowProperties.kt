@@ -37,6 +37,7 @@ data class PreShowProperties(
     val lights: LightTest = LightTest(),
     val jukebox: JukeboxTest = JukeboxTest(),
     val lipSync: LipSync = LipSync(),
+    val wifi: GuestWifi = GuestWifi(),
     /** Run files older than this many days are deleted. */
     val keepDays: Long = 60,
 ) {
@@ -243,4 +244,26 @@ data class PreShowProperties(
     ) {
         val configured: Boolean get() = to.isNotBlank() && from.isNotBlank() && password.isNotBlank()
     }
+
+    /**
+     * Viewer WiFi: the open guest network out front should broadcast during show hours and
+     * be off the rest of the day. Read from the UniFi console with the same key as the
+     * camera (an integration key works for the Network app too). Problems are warnings:
+     * the show runs without it. Blank [ssid] = the check is off.
+     */
+    data class GuestWifi(
+        /** SSID to look for, e.g. "TF Lights Free WiFi". */
+        val ssid: String = "",
+        /** UniFi console base URL. Blank = [LightTest.protectUrl]. */
+        val consoleUrl: String = "",
+        /** UniFi API key (X-API-KEY). Blank = [LightTest.protectApiKey]. */
+        val apiKey: String = "",
+        /** UniFi site name in the console API. */
+        val site: String = "default",
+        /** The SSID's broadcast schedule in UniFi: on from [onFrom] until [onUntil], every day. */
+        val onFrom: LocalTime = LocalTime.of(16, 30),
+        val onUntil: LocalTime = LocalTime.of(22, 30),
+        /** Accept the console's self-signed certificate. */
+        val insecureTls: Boolean = true,
+    )
 }
