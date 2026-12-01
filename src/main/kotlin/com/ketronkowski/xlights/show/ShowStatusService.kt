@@ -184,9 +184,12 @@ class ShowStatusService(
         val uploadF = CompletableFuture.supplyAsync({ read(cfg.streamUploadEntity) }, pool)
         val sourceF = CompletableFuture.supplyAsync({ read(cfg.feedSourceEntity) }, pool)
         val audioF = CompletableFuture.supplyAsync({ read(cfg.streamAudioEntity) }, pool)
+        val peakF = CompletableFuture.supplyAsync({ read(cfg.streamAudioPeakEntity) }, pool)
         val viewers = viewersF.join()
         val upload = uploadF.join()
-        val updated = listOfNotNull(viewers, upload)
+        // HA only moves last_reported when a value changes, so a steady viewer count and upload look stale on a
+        // quiet night. The audio peak changes on nearly every poll, so it is the best sign HA is still reading /status.
+        val updated = listOfNotNull(viewers, upload, peakF.join())
             .mapNotNull { n -> runCatching { Instant.parse(n.path("last_reported").asText(n.path("last_updated").asText())) }.getOrNull() }
             .maxOrNull()
         return StreamNow(

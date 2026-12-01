@@ -19,7 +19,8 @@ class ShowStreamTest {
     private val json = ObjectMapper()
     private val props = PreShowProperties(ha = PreShowProperties.HomeAssistant(url = "http://ha", token = "t",
         streamViewersEntity = "sensor.live_stream_viewers", streamUploadEntity = "sensor.live_stream_upload",
-        feedSourceEntity = "sensor.live_feed_source", streamAudioEntity = "binary_sensor.live_stream_audio"))
+        feedSourceEntity = "sensor.live_feed_source", streamAudioEntity = "binary_sensor.live_stream_audio",
+        streamAudioPeakEntity = "sensor.live_stream_audio_peak"))
 
     @Test
     fun `reads viewers, upload, picture and sound from Home Assistant`(@TempDir dir: Path) {
@@ -40,6 +41,21 @@ class ShowStreamTest {
         assertEquals("on", s.audio)
         assertEquals(Instant.parse("2026-11-26T22:40:12Z"), s.updated)
         assertNull(s.byLink, "no attribute: unknown, not nobody")
+    }
+
+    @Test
+    fun `a steady viewer count and upload are still fresh while the audio peak keeps refreshing`(@TempDir dir: Path) {
+        val ha = mock<HomeAssistantClient> {
+            on { configured } doReturn true
+            on { state("sensor.live_stream_viewers") } doReturn json.readTree(
+                """{"state":"0","last_reported":"2026-12-01T05:00:56+00:00"}""")
+            on { state("sensor.live_stream_upload") } doReturn json.readTree(
+                """{"state":"0.03","last_reported":"2026-12-01T19:43:56+00:00"}""")
+            on { state("sensor.live_stream_audio_peak") } doReturn json.readTree(
+                """{"state":"-36.4","last_reported":"2026-12-01T19:53:56+00:00"}""")
+        }
+        val s = ShowStatusService(mock(), ha, props, mock(), json, dir.toString()).streamNow()
+        assertEquals(Instant.parse("2026-12-01T19:53:56Z"), s.updated)
     }
 
     @Test
