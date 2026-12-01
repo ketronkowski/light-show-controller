@@ -25,6 +25,7 @@ ready. It never changes anything: it only reads status.
 | Power | Standby current | | above a fixed ceiling, or well above the usual pre-show reading |
 | Power | Smart plugs feeding boards | plug off or unavailable | |
 | Web | Each configured URL | page down (when `blocker: true`) | page down, expected text missing, TLS certificate under 14 days |
+| WiFi | Viewer WiFi SSID (`preshow.wifi`) | | SSID or its network off in UniFi, not on air during show hours, or on air outside them (UniFi schedule not applied) |
 
 Verdict: any blocker is **NO-GO**, warnings alone are **GO with warnings**, otherwise **GO**.
 NO-GO is information: the check never stops or starts the show.
@@ -334,6 +335,28 @@ After a repair, **Recalibrate missing models** on the page (or `POST /api/lightt
 relights only the models the saved calibration couldn't see and merges them in (under a minute).
 
 The app needs HTTPS to the console and HTTP to FPP from the cluster.
+
+## Viewer WiFi (WiFi layer)
+
+Checks the open guest SSID viewers use out front, from the UniFi console's Network API:
+
+- **Enabled:** the SSID and the network it hands addresses from are both switched on in UniFi.
+- **Broadcasting:** during show hours (`on-from` to `on-until`, the SSID's broadcast schedule in UniFi)
+  at least one connected access point has a running radio for it; the result names the AP and bands.
+  Outside those hours it should be off, and finding it on air is a warning that the UniFi schedule
+  isn't being applied. So the 2 PM pass expects it off and the 4:45 PM pass expects it on.
+
+Everything here is a warning: the show runs without viewer WiFi. It uses the console URL and API key
+of the camera light test unless `console-url` / `api-key` are set (a UniFi integration key works for
+both Protect and Network). Blank `ssid` turns the layer off.
+
+```yaml
+preshow:
+  wifi:
+    ssid: TF Lights Free WiFi
+    on-from: "16:30"
+    on-until: "22:30"
+```
 
 ## Jukebox interrupt test (Jukebox layer)
 
