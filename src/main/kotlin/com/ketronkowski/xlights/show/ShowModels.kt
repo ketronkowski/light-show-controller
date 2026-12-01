@@ -113,7 +113,7 @@ data class StreamNow(
     val feedSource: String? = null,
     /** on / off / unavailable for the stream-audio binary_sensor. */
     val audio: String? = null,
-    /** When HA last refreshed the viewer or upload sensor. */
+    /** When HA last refreshed the viewer, upload or audio-peak sensor. */
     val updated: Instant? = null,
     /** Viewer count and upload, one point a minute, up to an hour. */
     val history: List<StreamSample> = emptyList(),
