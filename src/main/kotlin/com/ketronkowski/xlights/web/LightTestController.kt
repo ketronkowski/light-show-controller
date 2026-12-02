@@ -48,6 +48,19 @@ class LightTestController(
     }
 
     /**
+     * Starts the power calibration in the background: lights every model alone (about 5 s each)
+     * and learns how many watts the show circuit rises by. Run once after a show.
+     */
+    @PostMapping("/calibrate-power")
+    fun calibratePower(): ResponseEntity<Any> = try {
+        ResponseEntity.accepted().body(lights.startPowerCalibration())
+    } catch (e: LightTestBusyException) {
+        ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to e.message))
+    } catch (e: IllegalStateException) {
+        ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to e.message))
+    }
+
+    /**
      * Runs the camera pass now in the background, as a pre-show run with only the
      * Lights layer, so it shows up in the run list with its picture.
      */
@@ -141,6 +154,7 @@ class LightTestController(
                     "results" to r.results.map { m ->
                         mapOf("name" to m.name, "where" to m.where, "status" to m.status, "level" to m.level,
                             "soft" to isSoft(m.name), "box" to boxes[m.name],
+                            "power" to m.power, "watts" to m.watts, "wattsRef" to m.wattsRef,
                             "photo" to (m.status != LightStatus.NOT_IN_VIEW && lights.photos.has("test", m.name)))
                     },
                 )

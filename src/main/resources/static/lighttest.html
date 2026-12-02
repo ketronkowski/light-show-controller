@@ -83,6 +83,15 @@
   const when = iso => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
   const stamp = Date.now();
 
+  // What the show circuit's power meter saw with the model lit alone (power recheck only).
+  const POWER = { LIT: 'power: lit', LOW: 'power: partly lit', NONE: 'power: no draw', UNSURE: 'power: unsure' };
+  function powerLine(m) {
+    if (!m.power) return null;
+    const w = m.watts != null ? ` ${m.watts >= 0 ? '+' : ''}${m.watts.toFixed(1)} W` : '';
+    const ref = m.wattsRef != null ? ` (usual ${m.wattsRef.toFixed(1)} W)` : '';
+    return el('div', { class: 'w', text: POWER[m.power] + w + ref });
+  }
+
   // One model: its own picture (lit on its own), boxed where calibration found it.
   function card(job, m, kind, label) {
     let pic;
@@ -99,7 +108,7 @@
       pic = el('div', { class: 'lt-nophoto', text: m.noPhoto || 'No picture: taken from the next run on' });
     }
     return el('div', { class: `lt-card ${kind}` }, pic,
-      el('div', { class: 'lt-cap' }, el('div', {}, el('div', { class: 'n', text: m.name }), el('div', { class: 'w', text: m.where })),
+      el('div', { class: 'lt-cap' }, el('div', {}, el('div', { class: 'n', text: m.name }), el('div', { class: 'w', text: m.where }), powerLine(m)),
         el('span', { class: `s ${kind}`, text: label })));
   }
 
@@ -136,17 +145,21 @@
     body.append(el('p', { class: 'lt-when', text: when(t.startedAt) }));
     if (t.skippedBecause) { body.append(el('p', { class: 'sc-err', text: `Didn't run: ${t.skippedBecause}` })); return; }
     const by = s => t.results.filter(s);
-    const failed = by(m => m.status === 'OFF' && !m.soft);
-    const hidden = by(m => m.status === 'OFF' && m.soft);
+    const byPower = m => m.status === 'OFF' && m.power === 'LIT';
+    const failed = by(m => m.status === 'OFF' && !byPower(m) && !m.soft);
+    const hidden = by(m => m.status === 'OFF' && !byPower(m) && m.soft);
+    const missed = by(byPower);
     const lit = by(m => m.status === 'ON' || m.status === 'DIM');
     const away = by(m => m.status === 'NOT_IN_VIEW').map(m => ({ ...m, noPhoto: 'Not in the camera’s view, so not tested' }));
-    const parts = [`${lit.length} of ${lit.length + failed.length + hidden.length} lit`];
+    const parts = [`${lit.length + missed.length} of ${lit.length + missed.length + failed.length + hidden.length} lit`];
+    if (missed.length) parts.push(`${missed.length} by power (camera missed)`);
     if (failed.length) parts.push(`${failed.length} failed`);
     if (t.calibratedAt) parts.push(`against the ${when(t.calibratedAt)} calibration`);
     body.append(el('p', { class: 'sc-dim', text: parts.join(' · ') }));
     grouped(body, 'test', [
       { key: 'fail', title: 'Failed', label: 'failed', kind: 'fail', items: failed, first: true },
       { key: 'hidden', title: 'Not seen (may be hidden)', label: 'not seen', kind: 'note', items: hidden, first: true },
+      { key: 'missed', title: 'Lit by power (camera missed)', label: 'lit by power', kind: 'ok', items: missed, first: true },
       { key: 'ok', title: 'Lit', label: 'lit', kind: 'ok', items: lit },
       { key: 'away', title: 'Not in view', label: 'not in view', kind: 'off', items: away },
     ], t.image ? `api/lighttest/last.jpg?t=${stamp}` : null);

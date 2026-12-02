@@ -54,6 +54,10 @@ class LightTestChecker(
          * forty: a whole controller dark, then a whole port dark, then a port dark from one
          * model on (a data break), then single models. [softModels] (name patterns) may hide
          * behind other props, so one of them not lighting is a note unless its whole port is dark (a warning).
+         *
+         * Power recheck: a model the camera graded OFF that the show circuit's meter saw draw its
+         * usual watts counts as lit (a note: the camera missed it, usually at dusk). One the meter
+         * also saw draw nothing is a confirmed warning. Models out of the camera's view only get notes.
          */
         fun results(run: LightRun, note: String?, softModels: List<String> = emptyList()): List<CheckResult> {
             val suffix = note?.let { " ($it)" } ?: ""
@@ -61,7 +65,7 @@ class LightTestChecker(
             fun isSoft(m: ModelResult) = soft.any { it.matches(m.name) }
             val tested = run.results.filter { it.status != LightStatus.NOT_IN_VIEW }
             if (tested.isEmpty()) return listOf(CheckResult.warn(LAYER, "Camera light test", "camera", "no models in the camera's view$suffix"))
-            val off = tested.filter { it.status == LightStatus.OFF }
+            val off = tested.filter { it.status == LightStatus.OFF && !it.lit }
             if (off.size >= tested.size * 0.8 && tested.size >= 5) {
                 return listOf(CheckResult.fail(LAYER, "Camera light test", "camera",
                     "${off.size} of ${tested.size} models didn't light: the show has no power or data, or the camera moved since calibration$suffix"))
@@ -69,13 +73,13 @@ class LightTestChecker(
             val out = mutableListOf<CheckResult>()
             val covered = mutableSetOf<String>()
             for ((ctrl, models) in tested.groupBy { it.controller }) {
-                if (models.size >= 2 && models.all { it.status == LightStatus.OFF }) {
+                if (models.size >= 2 && models.all { it.status == LightStatus.OFF && !it.lit }) {
                     out += CheckResult.warn(LAYER, "Board lit", ctrl, "none of its ${models.size} models in view lit: board, power or data problem$suffix")
                     covered += models.map { it.name }
                     continue
                 }
                 for ((port, onPort) in models.filter { it.port != null }.groupBy { it.port }) {
-                    if (onPort.size >= 2 && onPort.all { it.status == LightStatus.OFF }) {
+                    if (onPort.size >= 2 && onPort.all { it.status == LightStatus.OFF && !it.lit }) {
                         out += CheckResult.warn(LAYER, "Port lit", "$ctrl port $port",
                             "none of its ${onPort.size} models lit: port, fuse, power injection or first pixel$suffix")
                         covered += onPort.map { it.name }
@@ -83,7 +87,7 @@ class LightTestChecker(
                     }
                     // A data break: everything after one point on the port is dark (hidden soft models aside).
                     val wired = onPort.filter { !isSoft(it) && it.firstChannel != null }.sortedBy { it.firstChannel }
-                    val lastLit = wired.indexOfLast { it.status != LightStatus.OFF }
+                    val lastLit = wired.indexOfLast { it.status != LightStatus.OFF || it.lit }
                     val tail = if (lastLit >= 0) wired.drop(lastLit + 1) else emptyList()
                     if (tail.size >= 2) {
                         out += CheckResult.warn(LAYER, "Port lit", "$ctrl port $port",
@@ -94,8 +98,15 @@ class LightTestChecker(
             }
             val hidden = off.filter { it.name !in covered && isSoft(it) }
             for (m in off.filter { it.name !in covered && !isSoft(it) }) {
-                out += CheckResult.warn(LAYER, "Model lit", m.name, "didn't light (${m.where})$suffix")
+                val why = when (m.power) {
+                    PowerVerdict.NONE -> "didn't light (${m.where}); power confirms it: ${m.powerNote}"
+                    PowerVerdict.LOW -> "partly lit (${m.where}): power ${m.powerNote}, part of it is out"
+                    else -> "didn't light (${m.where})"
+                }
+                out += CheckResult.warn(LAYER, "Model lit", m.name, "$why$suffix")
             }
+            val missed = tested.filter { it.cameraMissed }
+            val away = run.results.filter { it.status == LightStatus.NOT_IN_VIEW && it.power != null }
             val lit = tested.size - off.size
             val dim = tested.count { it.status == LightStatus.DIM }
             val notInView = run.results.size - tested.size
@@ -103,6 +114,11 @@ class LightTestChecker(
                 if (notInView > 0) add("$notInView not in the camera's view")
                 if (hidden.isNotEmpty()) add("not seen, may be hidden: ${hidden.joinToString { it.name }}")
                 if (dim > 0) add("$dim dimmer than at calibration (twilight or part of a string; not a failure)")
+                if (missed.isNotEmpty()) add("camera missed but power shows lit: ${missed.joinToString { "${it.name} ${it.powerNote}" }}")
+                away.filter { it.power == PowerVerdict.LIT }.takeIf { it.isNotEmpty() }?.let { add("out of view, lit by power: ${it.size}") }
+                away.filter { it.power == PowerVerdict.NONE || it.power == PowerVerdict.LOW }.takeIf { it.isNotEmpty() }?.let { l ->
+                    add("out of view, little or no power: ${l.joinToString { "${it.name} ${it.powerNote}" }}")
+                }
             }
             out.add(0, CheckResult.pass(LAYER, "Camera light test", "camera",
                 "$lit of ${tested.size} models lit" + notes.joinToString("") { "; $it" } + suffix))

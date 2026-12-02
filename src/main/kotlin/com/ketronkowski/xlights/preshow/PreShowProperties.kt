@@ -182,8 +182,45 @@ data class PreShowProperties(
          */
         val boardsOnFrom: java.time.LocalTime = java.time.LocalTime.of(16, 0),
         val boardsOnUntil: java.time.LocalTime = java.time.LocalTime.of(22, 15),
+        /** Second opinion from the show circuit's power meter, for models the camera grades OFF. */
+        val power: PowerCheck = PowerCheck(),
     ) {
         val configured: Boolean get() = protectUrl.isNotBlank() && protectApiKey.isNotBlank() && cameraId.isNotBlank()
+    }
+
+    /**
+     * Power recheck: after the camera sweep, each model the camera graded OFF (and each model
+     * not in its view) is lit alone again, at the same test color, while the show circuit's
+     * Shelly is read directly. A clear jump in watts means it lit and the camera missed it.
+     * Blank [shellyUrl] = off; the test is camera-only, as before.
+     */
+    data class PowerCheck(
+        /** Shelly Gen2+ base URL, e.g. http://192.168.1.41 (reads /rpc/Switch.GetStatus?id=0, field apower). */
+        val shellyUrl: String = "",
+        /** Which Shelly switch channel carries the show. */
+        val switchId: Int = 0,
+        /** Read the meter this often while sampling. The Shelly refreshes about once a second. */
+        val sampleMs: Long = 500,
+        /** Dark time sampled before the first model and between models (the baseline). */
+        val darkMs: Long = 2000,
+        /** How long each model stays lit. */
+        val holdMs: Long = 3000,
+        /** Readings in the first part of [holdMs] are skipped while the power supplies settle. */
+        val settleMs: Long = 1000,
+        /** Without a learned value, a jump of at least this many watts means "lit". Smaller learned jumps are too small to judge. */
+        val minWatts: Double = 3.0,
+        /** At or above this share of the model's usual jump, it lit. */
+        val litRatio: Double = 0.5,
+        /** Below this share it drew nothing; in between it's partly lit. */
+        val noneRatio: Double = 0.15,
+        /** If the dark baseline moves more than this between before and after, the result is "unsure". */
+        val maxDriftWatts: Double = 3.0,
+        /** Also recheck models the camera can't see at all (their only real check). */
+        val includeNotInView: Boolean = true,
+        /** With more models OFF than this, something bigger is down: recheck only the first model on each dark port. */
+        val maxModels: Int = 15,
+    ) {
+        val configured: Boolean get() = shellyUrl.isNotBlank()
     }
 
     /**

@@ -44,6 +44,8 @@ class LightTestService(
     private val props: PreShowProperties,
     private val objectMapper: ObjectMapper,
     @Value("\${xlights.data-dir}") dataDir: String,
+    /** The show circuit's power meter, for the power recheck (used only when preshow.lights.power is set). */
+    private val meter: PowerMeter? = null,
 ) {
     private val log = LoggerFactory.getLogger(LightTestService::class.java)
     private val root: Path = Path.of(dataDir, "lighttest")
@@ -67,6 +69,7 @@ class LightTestService(
     val photos = ModelPhotos(root)
     private val xlightsDir: Path = Path.of(dataDir, "xlights")
     private val cfg get() = props.lights
+    private val powerOn get() = cfg.power.configured && meter != null
     private val zone get() = ZoneId.of(props.zone)
 
     // A semaphore, not a lock: calibration takes it on the request thread and gives it back
@@ -85,6 +88,8 @@ class LightTestService(
             calibratedModels = cal?.models?.size ?: 0,
             visibleModels = cal?.visible?.size ?: 0,
             configured = cfg.configured,
+            powerCalibratedModels = cal?.models?.count { it.wattsRef != null } ?: 0,
+            powerCheck = powerOn,
         )
     }
 
@@ -259,16 +264,23 @@ class LightTestService(
             val signals = mutableMapOf<String, Signal>()
             val calByName = toTest.associate { it.second.name to it.first }
             val staging = photos.begin("test")
+            var graded: Pair<List<ModelResult>, Double>? = null
             val composite = try {
-                sweep(host, toTest.map { it.second }, "test", staging) { t, lit, base ->
+                sweep(host, toTest.map { it.second }, "test", staging,
+                    afterSweep = {
+                        // Models that vanished from the layout are reported as not in view rather than guessed at.
+                        val (camera, typical) = LightAnalysis.classify(cal.models, signals, cfg)
+                        // Still inside the sweep: boards stay powered and FPP stays in test mode.
+                        graded = powerRecheck(host, camera, byName, cal) to typical
+                    },
+                ) { t, lit, base ->
                     signals[t.name] = LightAnalysis.measure(calByName.getValue(t.name), lit, base, cfg)
                 }
             } catch (e: Throwable) {
                 photos.discard("test")
                 throw e
             }
-            // Models that vanished from the layout are reported as not in view rather than guessed at.
-            val (results, typical) = LightAnalysis.classify(cal.models, signals, cfg)
+            val (results, typical) = graded!!
             val run = LightRun(runId, started, Instant.now(), results, null, cal.createdAt, typical)
             save(run, composite?.let {
                 LightAnalysis.annotate(LightAnalysis.toImage(it, cal.width, cal.height), cal.models,
@@ -276,7 +288,9 @@ class LightTestService(
             })
             photos.commit("test")
             progress = LightTestStatus(busy = false, job = "test", done = toTest.size, total = toTest.size,
-                message = "tested ${toTest.size} models: ${results.count { it.status == LightStatus.OFF }} off, ${results.count { it.status == LightStatus.DIM }} dim")
+                message = "tested ${toTest.size} models: ${results.count { it.status == LightStatus.OFF && !it.lit }} off, " +
+                    "${results.count { it.status == LightStatus.DIM }} dim" +
+                    results.count { it.cameraMissed }.let { if (it > 0) ", $it the camera missed but drew power" else "" })
             return run
         } catch (e: Throwable) {
             progress = progress.copy(busy = false, message = "test failed: ${e.brief()}")
@@ -285,6 +299,91 @@ class LightTestService(
             lock.release()
         }
     }
+
+    /**
+     * Relights each model the camera graded OFF (and those it can't see) alone, at the same
+     * test color, while reading the show circuit's power meter. Adds a power verdict to those
+     * results; every other result is unchanged. Camera-only when the meter isn't set up or fails.
+     */
+    private fun powerRecheck(host: String, results: List<ModelResult>, targets: Map<String, ModelTarget>, cal: Calibration): List<ModelResult> {
+        if (!powerOn) return results
+        val pc = cfg.power
+        val names = PowerProbe.pick(results, pc).filter { it in targets }
+        if (names.isEmpty()) return results
+        val refs = cal.models.associate { it.name to it.wattsRef }
+        val readings = try {
+            PowerProbe(meter!!, pc).measure(names.map { targets.getValue(it) },
+                light = { lighter.light(host, it.firstChannel, it.lastChannel, cfg.color) },
+                dark = { lighter.stop(host) },
+            ) { i, t ->
+                if (abort.get()) throw LightTestAborted()
+                progress = progress.copy(job = "test", done = i, total = names.size, message = "power check: ${t.name} (${t.where})")
+            }
+        } catch (e: LightTestAborted) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("Power check skipped: {}", e.brief())
+            return results
+        }
+        return results.map { r ->
+            val reading = readings[r.name] ?: return@map r
+            val ref = refs[r.name]
+            r.copy(power = PowerProbe.grade(reading, ref, pc), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
+        }
+    }
+
+    /**
+     * Starts the power calibration in the background: lights every model alone and saves how
+     * many watts the circuit rose by, next to its camera calibration. About 5 s a model.
+     */
+    fun startPowerCalibration(): LightTestStatus {
+        check(powerOn) { "Can't calibrate power: preshow.lights.power.shelly-url isn't set" }
+        val cal = checkNotNull(calibration()) { "Can't calibrate power: run the camera calibration first" }
+        val controllers = parser.parse(xlightsDir)
+        val host = fppHost(controllers)
+        blockedReason(host, respectShowHours = false)?.let { throw IllegalStateException("Can't calibrate power: $it") }
+        if (!lock.tryAcquire()) throw LightTestBusyException()
+        abort.set(false)
+        progress = LightTestStatus(busy = true, job = "power calibration", message = "starting")
+        Thread.ofVirtual().name("light-power-calibration").start {
+            try {
+                val (targets, _) = targets(controllers, host!!)
+                val byName = targets.associateBy { it.name }
+                val todo = cal.models.mapNotNull { byName[it.name] }
+                var readings: Map<String, PowerReading> = emptyMap()
+                sweep(host, emptyList(), "power calibration", boards = todo.mapNotNull { it.boardIp }.distinct(), afterSweep = {
+                    readings = PowerProbe(meter!!, cfg.power).measure(todo,
+                        light = { lighter.light(host, it.firstChannel, it.lastChannel, cfg.color) },
+                        dark = { lighter.stop(host) },
+                    ) { i, t ->
+                        if (abort.get()) throw LightTestAborted()
+                        progress = progress.copy(done = i, total = todo.size, message = "power: ${t.name} (${t.where})")
+                    }
+                }) { _, _, _ -> }
+                // Re-read: a camera calibration can't have run meanwhile (the lock), but keep the file's latest.
+                val latest = calibration() ?: cal
+                val updated = latest.copy(
+                    models = latest.models.map { m ->
+                        readings[m.name]?.let { r -> m.copy(wattsRef = if (r.drift > cfg.power.maxDriftWatts) m.wattsRef else round1(r.jump)) } ?: m
+                    },
+                    powerCalibratedAt = Instant.now(),
+                )
+                Files.writeString(calFile, objectMapper.writeValueAsString(updated))
+                val small = updated.models.count { it.wattsRef != null && it.wattsRef < cfg.power.minWatts }
+                progress = LightTestStatus(busy = false, job = "power calibration", done = todo.size, total = todo.size,
+                    message = "power calibrated: ${readings.size} models" + if (small > 0) " ($small too small to judge by power)" else "")
+                log.info("Power calibration saved: {} models", readings.size)
+            } catch (e: Throwable) {
+                log.warn("Power calibration failed", e)
+                progress = progress.copy(busy = false, message = "power calibration failed: ${e.brief()}")
+            } finally {
+                lock.release()
+            }
+        }
+        return status()
+    }
+
+    private fun round1(v: Double) = Math.round(v * 10) / 10.0
 
     private fun save(run: LightRun, image: ByteArray?) {
         Files.createDirectories(root)
@@ -341,6 +440,8 @@ class LightTestService(
         job: String,
         photoDir: Path? = null,
         onDarks: (Frame, Frame) -> Unit = { _, _ -> },
+        afterSweep: () -> Unit = {},
+        boards: List<String> = targets.mapNotNull { it.boardIp }.distinct(),
         onModel: (ModelTarget, Frame, Frame) -> Unit,
     ): IntArray? {
         Files.createDirectories(root)
@@ -350,7 +451,6 @@ class LightTestService(
         try {
             // Boards switched off by the schedule (overnight, mornings) can't light: switch them on
             // first, and back off at the end, whatever happens.
-            val boards = targets.mapNotNull { it.boardIp }.distinct()
             progress = progress.copy(job = job, message = "checking board power")
             val up = power.powerUp(boards, cfg.powerOnWaitMs) { switchedOn = it; Files.writeString(poweredMarker, it.joinToString("\n")) }
             switchedOn = up.switchedOn
@@ -369,7 +469,7 @@ class LightTestService(
             // mostly dark), which marked the first model "not in view". Warm it up once, and give
             // the first model double the settle time.
             targets.firstOrNull()?.let { lighter.light(host, it.firstChannel, it.lastChannel, cfg.color); Thread.sleep(cfg.settleMs * 2) }
-            var before = dark()
+            var before = if (targets.isEmpty()) null else dark()
             val block = mutableListOf<Pair<ModelTarget, Frame>>()
             for ((i, t) in targets.withIndex()) {
                 if (abort.get()) throw LightTestAborted()
@@ -383,13 +483,14 @@ class LightTestService(
                 block += t to Frame(lit.width, lit.height, lit.lum)
                 if (block.size >= cfg.darkEvery.coerceAtLeast(1) || i == targets.lastIndex) {
                     val after = dark()
-                    onDarks(before, after)
+                    onDarks(before!!, after)
                     val base = Frame.max(before, after)
                     for ((bt, bf) in block) onModel(bt, bf, base)
                     block.clear()
                     before = after
                 }
             }
+            afterSweep()
         } finally {
             runCatching { lighter.stop(host) }.onFailure { log.error("Could not stop FPP test mode on {}: {}", host, it.brief()) }
             runCatching { restorePower(switchedOn) }.onFailure { log.error("Could not restore board power: {}", it.brief()) }
