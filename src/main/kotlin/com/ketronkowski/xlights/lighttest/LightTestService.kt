@@ -267,6 +267,7 @@ class LightTestService(
             val calByName = toTest.associate { it.second.name to it.first }
             val staging = photos.begin("test")
             var graded: Pair<List<ModelResult>, Double>? = null
+            var ports: List<PortPower> = emptyList()
             val composite = try {
                 sweep(host, toTest.map { it.second }, "test", staging,
                     afterSweep = {
@@ -274,6 +275,7 @@ class LightTestService(
                         val (camera, typical) = LightAnalysis.classify(cal.models, signals, cfg)
                         // Still inside the sweep: boards stay powered and FPP stays in test mode.
                         graded = powerRecheck(host, camera, byName, cal) to typical
+                        ports = portCheck(host, today)
                     },
                 ) { t, lit, base ->
                     signals[t.name] = LightAnalysis.measure(calByName.getValue(t.name), lit, base, cfg)
@@ -283,7 +285,7 @@ class LightTestService(
                 throw e
             }
             val (results, typical) = graded!!
-            val run = LightRun(runId, started, Instant.now(), results, null, cal.createdAt, typical)
+            val run = LightRun(runId, started, Instant.now(), results, null, cal.createdAt, typical, ports)
             save(run, composite?.let {
                 LightAnalysis.annotate(LightAnalysis.toImage(it, cal.width, cal.height), cal.models,
                     results.associate { r -> r.name to r.status }, cal.width)
@@ -331,6 +333,35 @@ class LightTestService(
             val reading = readings[r.name] ?: return@map r
             val ref = refs[r.name]
             r.copy(power = PowerProbe.grade(reading, ref, pc, calibrated = cal.powerCalibratedAt != null), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
+        }
+    }
+
+    /**
+     * Lights each board port of small models (floods) as one group at the bright color and reads
+     * the circuit's rise. Empty when not configured or the meter can't be read.
+     */
+    private fun portCheck(host: String, targets: List<ModelTarget>): List<PortPower> {
+        if (!powerOn) return emptyList()
+        val pc = cfg.power
+        val groups = PowerProbe.portGroups(targets, pc.portModels)
+        if (groups.isEmpty()) return emptyList()
+        val readings = try {
+            PowerProbe(meter!!, pc).measure(groups.map { it.target() },
+                light = { lighter.light(host, it.firstChannel, it.lastChannel, pc.brightColor) },
+                dark = { lighter.light(host, it.firstChannel, it.lastChannel, BLACK) },
+            ) { i, t ->
+                if (abort.get()) throw LightTestAborted()
+                progress = progress.copy(job = "test", done = i, total = groups.size, message = "power check: ${t.name}")
+            }
+        } catch (e: LightTestAborted) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("Port power check skipped: {}", e.brief())
+            return emptyList()
+        }
+        return groups.map { g ->
+            val r = readings[g.target().name]
+            PortPower(g.controller, g.port, g.models, r?.let { PowerProbe.gradePort(it, pc) } ?: PowerVerdict.UNSURE, r?.let { round1(it.jump) })
         }
     }
 

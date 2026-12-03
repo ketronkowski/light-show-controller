@@ -381,6 +381,13 @@ always uses `color`. Kevin tried this for the floods (2026-12-02), but a single 
 0-4 W in any color, so floods are soft models in the camera test instead and power isn't used for them. After changing the list,
 re-learn just those: `POST /api/lighttest/calibrate-power?models=Flood*`.
 
+**Flood port check** (`power.port-models`, e.g. `["Flood*"]`). One flood is too small for the meter,
+but a whole port of them at full white is not (2026-12-03: 3 floods +7.6 W, 4 floods +9.1 W; noise
+about 1.5 W). After the camera pass, every board port whose matching models fill one unbroken
+channel range is lit as a group at `bright-color` (#FFFFFF) for 3 s, with black data before and after.
+A port that adds less than `port-min-watts` (4 W) is a warning ("fuse, power or data"); the others are
+a note in the summary. About 7 s per port.
+
 The app needs HTTP to the Shelly from the cluster (it already reaches 192.168.1.41).
 
 ## Viewer WiFi (WiFi layer)

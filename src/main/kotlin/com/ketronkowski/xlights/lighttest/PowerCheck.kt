@@ -112,6 +112,35 @@ class PowerProbe(
             }
         }
 
+        /** A board port's matching models, as one contiguous FPP channel range. */
+        data class PortGroup(val controller: String, val port: Int, val models: List<String>, val first: Int, val last: Int, val boardIp: String?) {
+            fun target() = ModelTarget("$controller port $port", controller, first, last, port, boardIp)
+        }
+
+        /**
+         * Groups the models matching [patterns] by board port. A port is only used when its matching
+         * models fill one unbroken channel range (so lighting the range lights nothing else).
+         */
+        fun portGroups(targets: List<ModelTarget>, patterns: List<String>): List<PortGroup> {
+            if (patterns.isEmpty()) return emptyList()
+            val res = patterns.map { LightTestChecker.globRegex(it) }
+            return targets.filter { t -> t.port != null && res.any { it.matches(t.name) } }
+                .groupBy { it.controller to it.port!! }
+                .mapNotNull { (key, ms) ->
+                    val sorted = ms.sortedBy { it.firstChannel }
+                    val contiguous = sorted.zipWithNext().all { (a, b) -> b.firstChannel == a.lastChannel + 1 }
+                    if (!contiguous) null
+                    else PortGroup(key.first, key.second, sorted.map { it.name }, sorted.first().firstChannel, sorted.last().lastChannel, sorted.first().boardIp)
+                }
+                .sortedWith(compareBy({ it.controller }, { it.port }))
+        }
+
+        fun gradePort(r: PowerReading, cfg: PreShowProperties.PowerCheck): PowerVerdict = when {
+            r.drift > cfg.maxDriftWatts -> PowerVerdict.UNSURE
+            r.jump >= cfg.portMinWatts -> PowerVerdict.LIT
+            else -> PowerVerdict.NONE
+        }
+
         /**
          * Which models to recheck: those the camera graded OFF, then (optionally) those it can't
          * see. When more are OFF than [PreShowProperties.PowerCheck.maxModels], a board or port is

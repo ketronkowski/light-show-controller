@@ -125,4 +125,36 @@ class PowerCheckTest {
         val out = LightTestChecker.results(LightRun("r", Instant.EPOCH, Instant.EPOCH, results), null)
         assertFalse(out.any { it.outcome == Outcome.WARN }, out.joinToString { it.message })
     }
+
+    @Test
+    fun `flood ports group by board port, only when their channels are unbroken`() {
+        fun t(name: String, ctrl: String, port: Int, first: Int, len: Int = 3) = ModelTarget(name, ctrl, first, first + len - 1, port, "ip")
+        val targets = listOf(
+            t("Flood - Upper Left", "Front Far Left", 1, 31945), t("Flood - Upper Center", "Front Far Left", 1, 31948), t("Flood - Upper Right", "Front Far Left", 1, 31951),
+            t("Flood - Far Left", "Front Far Left", 2, 31954), t("Flood - Center", "Front Far Left", 2, 31963),
+            t("Eaves - Garage", "Octa5", 1, 1, 594),
+        )
+        val groups = PowerProbe.portGroups(targets, listOf("Flood*"))
+        // Port 2 has a gap (31957-31962 belongs to other floods not in this list), so it's left out.
+        assertEquals(1, groups.size)
+        assertEquals(31945, groups[0].first)
+        assertEquals(31953, groups[0].last)
+        assertEquals(3, groups[0].models.size)
+    }
+
+    @Test
+    fun `a flood port with no power draw is a warning, a lit one is a note`() {
+        val pc = cfg.copy(portMinWatts = 4.0)
+        assertEquals(PowerVerdict.LIT, PowerProbe.gradePort(PowerReading(288.3, 296.0, 288.4), pc))
+        assertEquals(PowerVerdict.NONE, PowerProbe.gradePort(PowerReading(288.3, 289.0, 288.4), pc))
+        val results = listOf(ModelResult("Eaves", "Octa5", 1, LightStatus.ON, firstChannel = 1))
+        val ports = listOf(
+            PortPower("Front Far Left", 1, listOf("Flood - Upper Left", "Flood - Upper Center"), PowerVerdict.LIT, 7.6),
+            PortPower("Octa5", 4, listOf("Flood - Near Right"), PowerVerdict.NONE, 0.3),
+        )
+        val out = LightTestChecker.results(LightRun("r", Instant.EPOCH, Instant.EPOCH, results, portPower = ports), null)
+        val warn = out.single { it.outcome == Outcome.WARN }
+        assertEquals("Octa5 port 4", warn.target)
+        assertTrue(out.first().message.contains("1 of 2 flood ports drawing power"), out.first().message)
+    }
 }
