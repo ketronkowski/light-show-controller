@@ -64,6 +64,12 @@ class PowerCheckTest {
         assertEquals(PowerVerdict.NONE, PowerProbe.grade(r(1.0), 10.0, cfg))
         // Too small a model to judge by power.
         assertEquals(PowerVerdict.UNSURE, PowerProbe.grade(r(1.0), 1.5, cfg))
+        // A small model that still jumped clearly did light.
+        assertEquals(PowerVerdict.LIT, PowerProbe.grade(r(4.0), 1.5, cfg))
+        // After a power calibration, a model it couldn't measure is never called dead by power.
+        assertEquals(PowerVerdict.UNSURE, PowerProbe.grade(r(1.0), null, cfg, calibrated = true))
+        assertEquals(PowerVerdict.LIT, PowerProbe.grade(r(5.0), null, cfg, calibrated = true))
+        assertEquals(PowerVerdict.NONE, PowerProbe.grade(r(1.0), null, cfg, calibrated = false))
         // The baseline moved (something else on the circuit changed): don't guess.
         assertEquals(PowerVerdict.UNSURE, PowerProbe.grade(r(10.0, drift = 5.0), 10.0, cfg))
     }

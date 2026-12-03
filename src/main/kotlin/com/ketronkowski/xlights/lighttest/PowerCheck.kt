@@ -84,12 +84,22 @@ class PowerProbe(
     }
 
     companion object {
-        /** Grades one reading against the model's usual jump (null = not learned yet). */
-        fun grade(r: PowerReading, ref: Double?, cfg: PreShowProperties.PowerCheck): PowerVerdict {
+        /**
+         * Grades one reading against the model's usual jump. [ref] null with [calibrated] false = the
+         * power calibration hasn't run yet: a [PreShowProperties.PowerCheck.minWatts] jump means lit.
+         * Once it has run, a model it couldn't measure (no value) is never judged by power.
+         */
+        fun grade(r: PowerReading, ref: Double?, cfg: PreShowProperties.PowerCheck, calibrated: Boolean = false): PowerVerdict {
             if (r.drift > cfg.maxDriftWatts) return PowerVerdict.UNSURE
-            if (ref == null) return if (r.jump >= cfg.minWatts) PowerVerdict.LIT else PowerVerdict.NONE
-            // A model that normally draws too little to see can't be judged by power.
-            if (ref < cfg.minWatts) return PowerVerdict.UNSURE
+            if (ref == null) return when {
+                r.jump >= cfg.minWatts -> PowerVerdict.LIT
+                // Under minWatts proves nothing for a model whose usual draw is unknown or small.
+                calibrated -> PowerVerdict.UNSURE
+                else -> PowerVerdict.NONE
+            }
+            // A model that normally draws too little to see can't be judged by power, except
+            // that a clear jump still shows it lit.
+            if (ref < cfg.minWatts) return if (r.jump >= cfg.minWatts) PowerVerdict.LIT else PowerVerdict.UNSURE
             val share = r.jump / ref
             return when {
                 share >= cfg.litRatio -> PowerVerdict.LIT

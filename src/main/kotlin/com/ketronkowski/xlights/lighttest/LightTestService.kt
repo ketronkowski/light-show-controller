@@ -328,7 +328,7 @@ class LightTestService(
         return results.map { r ->
             val reading = readings[r.name] ?: return@map r
             val ref = refs[r.name]
-            r.copy(power = PowerProbe.grade(reading, ref, pc), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
+            r.copy(power = PowerProbe.grade(reading, ref, pc, calibrated = cal.powerCalibratedAt != null), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
         }
     }
 
