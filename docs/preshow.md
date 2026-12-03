@@ -336,6 +336,43 @@ relights only the models the saved calibration couldn't see and merges them in (
 
 The app needs HTTPS to the console and HTTP to FPP from the cluster.
 
+### Power recheck (second opinion from the show circuit's Shelly)
+
+At dusk the camera can miss a lit prop, especially single-pixel floods. WLED's own milliamp figure
+is a calculation from the colors it sends, not a measurement, so it can't settle it. The show
+circuit's Shelly (Plus 1PM) can: with everything else black its reading is steady (about 380 W,
+under 1 W of noise), and a model lit alone raises it by several watts.
+
+When `power.shelly-url` is set, the camera sweep runs as before, then (while the boards are still
+powered and FPP is still in test mode) every model the camera graded **OFF**, plus every model **not
+in the camera's view**, is lit alone again at the same test color (`color`, 50% gray; never brighter):
+2 s dark, 3 s lit (the first second skipped while the supplies settle), 2 s dark, reading the
+Shelly's local API (`/rpc/Switch.GetStatus`, `apower`) every 0.5 s and taking the median. Its "jump"
+is the lit reading minus the higher of the two dark readings.
+
+| Camera | Power jump vs its usual | Report |
+| --- | --- | --- |
+| OFF | 50% or more (`lit-ratio`) | Lit: a note "camera missed but power shows lit" |
+| OFF | 15% to 50% | Warning: partly lit |
+| OFF | under 15% (`none-ratio`) | Warning: didn't light, power confirms it |
+| Not in view | any | A note in the summary (their only real check) |
+| any | baseline moved more than `max-drift-watts`, or the Shelly can't be read | Camera result stands |
+
+Without a learned value, a jump of `min-watts` (3 W) or more counts as lit. **Calibrate power**
+(`POST /api/lighttest/calibrate-power`, about 5 s a model, so ~15 minutes; run it after a show)
+lights every model alone and saves its usual jump next to its camera calibration. Models that
+normally draw under `min-watts` are too small to judge by power. With more than `max-models`
+models OFF, a board or port is down, so only the first model on each dark port is rechecked.
+
+```yaml
+preshow:
+  lights:
+    power:
+      shelly-url: http://192.168.1.41   # blank = off (camera only)
+```
+
+The app needs HTTP to the Shelly from the cluster (it already reaches 192.168.1.41).
+
 ## Viewer WiFi (WiFi layer)
 
 Checks the open guest SSID viewers use out front, from the UniFi console's Network API:

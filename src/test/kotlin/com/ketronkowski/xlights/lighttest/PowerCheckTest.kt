@@ -1,0 +1,113 @@
+package com.ketronkowski.xlights.lighttest
+
+import com.ketronkowski.xlights.preshow.Outcome
+import com.ketronkowski.xlights.preshow.PreShowProperties
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.Instant
+
+class PowerCheckTest {
+    private val cfg = PreShowProperties.PowerCheck(shellyUrl = "http://shelly", sampleMs = 500, darkMs = 2000, holdMs = 3000, settleMs = 1000)
+
+    /** A circuit at [base] W with nothing else changing; each lit model adds its own watts. */
+    private class FakeCircuit(val base: Double, val draw: Map<String, Double>, val noise: List<Double> = listOf(0.0)) {
+        var lit: String? = null
+        var reads = 0
+        val meter = PowerMeter { base + (lit?.let { draw[it] } ?: 0.0) + noise[reads++ % noise.size] }
+    }
+
+    private fun target(name: String, port: Int = 1, first: Int = 1) = ModelTarget(name, "Front Far Left", first, first + 2, port, "192.168.6.42")
+
+    @Test
+    fun `a flood at 50 percent stands out from a quiet baseline, a dead one doesn't`() {
+        // Today's real baseline: 379-380 W, under 1 W of noise.
+        val c = FakeCircuit(379.3, mapOf("Flood - Center" to 9.0, "Flood - Upper Left" to 0.0), listOf(0.0, 0.4, -0.3, 0.2, -0.5))
+        val probe = PowerProbe(c.meter, cfg, sleep = {})
+        val r = probe.measure(listOf(target("Flood - Center"), target("Flood - Upper Left")),
+            light = { c.lit = it.name }, dark = { c.lit = null })
+        val good = r.getValue("Flood - Center")
+        val dead = r.getValue("Flood - Upper Left")
+        assertTrue(good.jump in 8.0..10.0, "jump ${good.jump}")
+        assertTrue(dead.jump < 1.0, "jump ${dead.jump}")
+        assertEquals(PowerVerdict.LIT, PowerProbe.grade(good, null, cfg))
+        assertEquals(PowerVerdict.NONE, PowerProbe.grade(dead, null, cfg))
+        assertEquals(PowerVerdict.LIT, PowerProbe.grade(good, 10.0, cfg))
+        assertEquals(PowerVerdict.NONE, PowerProbe.grade(dead, 10.0, cfg))
+    }
+
+    @Test
+    fun `sampling takes the median, so one odd reading can't move it`() {
+        val readings = listOf(380.0, 380.2, 511.0, 379.8)
+        var i = 0
+        val probe = PowerProbe({ readings[i++ % readings.size] }, cfg, sleep = {})
+        assertEquals(380.1, probe.sample(2000), 0.01)
+    }
+
+    @Test
+    fun `the probe waits for the supplies to settle and reuses each dark reading`() {
+        val slept = mutableListOf<Long>()
+        val c = FakeCircuit(380.0, mapOf("A" to 5.0, "B" to 5.0))
+        PowerProbe(c.meter, cfg, sleep = { slept += it }).measure(listOf(target("A"), target("B")), { c.lit = it.name }, { c.lit = null })
+        // Each 2 s sample is 4 reads 0.5 s apart (1.5 s of sleeping). First dark, then per model:
+        // settle 1 s + lit sample + dark sample.
+        assertEquals(1_500L + 2 * (1_000L + 1_500L + 1_500L), slept.sum())
+        assertEquals(1_000L, slept[3], "settle time after lighting the first model")
+    }
+
+    @Test
+    fun `grading against the learned jump`() {
+        fun r(jump: Double, drift: Double = 0.0) = PowerReading(380.0, 380.0 + drift + jump, 380.0 + drift)
+        assertEquals(PowerVerdict.LIT, PowerProbe.grade(r(6.0), 10.0, cfg))
+        assertEquals(PowerVerdict.LOW, PowerProbe.grade(r(3.0), 10.0, cfg))
+        assertEquals(PowerVerdict.NONE, PowerProbe.grade(r(1.0), 10.0, cfg))
+        // Too small a model to judge by power.
+        assertEquals(PowerVerdict.UNSURE, PowerProbe.grade(r(1.0), 1.5, cfg))
+        // The baseline moved (something else on the circuit changed): don't guess.
+        assertEquals(PowerVerdict.UNSURE, PowerProbe.grade(r(10.0, drift = 5.0), 10.0, cfg))
+    }
+
+    @Test
+    fun `rechecks OFF and out-of-view models, only the first per port when many are off`() {
+        fun res(name: String, status: LightStatus, port: Int = 1, first: Int = 1, ctrl: String = "Octa5") =
+            ModelResult(name, ctrl, port, status, firstChannel = first)
+        val few = listOf(res("A", LightStatus.ON), res("B", LightStatus.OFF), res("C", LightStatus.NOT_IN_VIEW))
+        assertEquals(listOf("B", "C"), PowerProbe.pick(few, cfg))
+        assertEquals(listOf("B"), PowerProbe.pick(few, cfg.copy(includeNotInView = false)))
+        val many = (1..20).map { res("P$it", LightStatus.OFF, port = if (it <= 10) 1 else 2, first = it * 3) }
+        assertEquals(listOf("P1", "P11"), PowerProbe.pick(many, cfg))
+    }
+
+    @Test
+    fun `camera OFF but power lit is a note, power none is a confirmed warning`() {
+        val results = listOf(
+            ModelResult("Flood - Upper Left", "Front Far Left", 1, LightStatus.OFF, firstChannel = 1, power = PowerVerdict.LIT, watts = 9.1, wattsRef = 9.5),
+            ModelResult("Flood - Upper Center", "Front Far Left", 1, LightStatus.OFF, firstChannel = 4, power = PowerVerdict.NONE, watts = 0.2, wattsRef = 9.5),
+            ModelResult("Flood - Upper Right", "Front Far Left", 1, LightStatus.ON, firstChannel = 7),
+            ModelResult("Snowflake-LFL", "Octa7", 1, LightStatus.OFF, firstChannel = 1, power = PowerVerdict.LIT, watts = 30.0),
+            ModelResult("Snowflake-LFR", "Octa7", 1, LightStatus.ON, firstChannel = 400),
+            ModelResult("Mailbox - Pole", "Mailbox", 1, LightStatus.NOT_IN_VIEW, power = PowerVerdict.LIT, watts = 25.0),
+        )
+        val run = LightRun("r", Instant.EPOCH, Instant.EPOCH, results)
+        val out = LightTestChecker.results(run, null)
+        val warns = out.filter { it.outcome == Outcome.WARN }
+        assertEquals(listOf("Flood - Upper Center"), warns.map { it.target })
+        assertTrue(warns.single().message.contains("power confirms it"), warns.single().message)
+        val pass = out.first()
+        assertTrue(pass.message.startsWith("4 of 5 models lit"), pass.message)
+        assertTrue(pass.message.contains("camera missed but power shows lit: Flood - Upper Left"), pass.message)
+        assertTrue(pass.message.contains("out of view, lit by power: 1"), pass.message)
+    }
+
+    @Test
+    fun `a port the camera saw dark but power saw lit is not reported as a dead port`() {
+        val results = listOf(
+            ModelResult("Flood - Upper Left", "Front Far Left", 1, LightStatus.OFF, firstChannel = 1, power = PowerVerdict.LIT, watts = 9.0),
+            ModelResult("Flood - Upper Center", "Front Far Left", 1, LightStatus.OFF, firstChannel = 4, power = PowerVerdict.LIT, watts = 9.0),
+            ModelResult("Flood - Center", "Front Far Left", 2, LightStatus.ON, firstChannel = 10),
+        )
+        val out = LightTestChecker.results(LightRun("r", Instant.EPOCH, Instant.EPOCH, results), null)
+        assertFalse(out.any { it.outcome == Outcome.WARN }, out.joinToString { it.message })
+    }
+}

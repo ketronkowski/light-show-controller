@@ -33,6 +33,8 @@ data class ModelCal(
     val reference: Double = 0.0,
     /** For a model not in view: how many clean pixels it did reach (helps tune the threshold). */
     val seenPixels: Int? = null,
+    /** Watts the show circuit rose by with this model lit alone, from the power calibration. */
+    val wattsRef: Double? = null,
 ) {
     @get:com.fasterxml.jackson.annotation.JsonIgnore
     val where: String get() = if (port != null) "$controller port $port" else controller
@@ -49,12 +51,17 @@ data class Calibration(
     val skipped: Map<String, String> = emptyMap(),
     /** Pixels that flickered between dark pictures; never counted. */
     val noise: Mask = Mask(emptyList()),
+    /** When the power calibration last learned each model's watts. */
+    val powerCalibratedAt: Instant? = null,
 ) {
     @get:com.fasterxml.jackson.annotation.JsonIgnore
     val visible: List<ModelCal> get() = models.filter { it.visible }
 }
 
 enum class LightStatus { ON, DIM, OFF, NOT_IN_VIEW }
+
+/** What the show circuit's power meter said when a model was lit alone. */
+enum class PowerVerdict { LIT, LOW, NONE, UNSURE }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class ModelResult(
@@ -68,7 +75,26 @@ data class ModelResult(
     val area: Double? = null,
     /** First FPP channel, which gives the wiring order along a port. */
     val firstChannel: Int? = null,
+    /** Power recheck verdict, for models the camera graded OFF or couldn't see. */
+    val power: PowerVerdict? = null,
+    /** Watts the show circuit rose by tonight with this model lit alone. */
+    val watts: Double? = null,
+    /** Its usual rise, from the power calibration. */
+    val wattsRef: Double? = null,
 ) {
+    /** Lit, by the camera or (when the camera missed it) by the power meter. */
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    val lit: Boolean get() = status == LightStatus.ON || status == LightStatus.DIM || power == PowerVerdict.LIT
+
+    /** The camera graded it OFF but the power meter saw it draw its usual watts. */
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    val cameraMissed: Boolean get() = status == LightStatus.OFF && power == PowerVerdict.LIT
+
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    val powerNote: String? get() = watts?.let { w ->
+        "%+.1f W".format(w) + (wattsRef?.let { " (usual %.1f W)".format(it) } ?: "")
+    }
+
     @get:com.fasterxml.jackson.annotation.JsonIgnore
     val where: String get() = if (port != null) "$controller port $port" else controller
 }
@@ -97,4 +123,7 @@ data class LightTestStatus(
     val calibratedModels: Int = 0,
     val visibleModels: Int = 0,
     val configured: Boolean = false,
+    /** Models with a learned power jump, and when the power calibration ran. */
+    val powerCalibratedModels: Int = 0,
+    val powerCheck: Boolean = false,
 )
