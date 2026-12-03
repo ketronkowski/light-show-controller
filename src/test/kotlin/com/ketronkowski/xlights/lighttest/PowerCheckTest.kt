@@ -26,7 +26,7 @@ class PowerCheckTest {
         val c = FakeCircuit(379.3, mapOf("Flood - Center" to 9.0, "Flood - Upper Left" to 0.0), listOf(0.0, 0.4, -0.3, 0.2, -0.5))
         val probe = PowerProbe(c.meter, cfg, sleep = {})
         val r = probe.measure(listOf(target("Flood - Center"), target("Flood - Upper Left")),
-            light = { c.lit = it.name }, dark = { c.lit = null })
+            light = { c.lit = it.name }, dark = { _ -> c.lit = null })
         val good = r.getValue("Flood - Center")
         val dead = r.getValue("Flood - Upper Left")
         assertTrue(good.jump in 8.0..10.0, "jump ${good.jump}")
@@ -49,11 +49,20 @@ class PowerCheckTest {
     fun `the probe waits for the supplies to settle and reuses each dark reading`() {
         val slept = mutableListOf<Long>()
         val c = FakeCircuit(380.0, mapOf("A" to 5.0, "B" to 5.0))
-        PowerProbe(c.meter, cfg, sleep = { slept += it }).measure(listOf(target("A"), target("B")), { c.lit = it.name }, { c.lit = null })
+        PowerProbe(c.meter, cfg, sleep = { slept += it }).measure(listOf(target("A"), target("B")), { c.lit = it.name }, { _ -> c.lit = null })
         // Each 2 s sample is 4 reads 0.5 s apart (1.5 s of sleeping). First dark, then per model:
         // settle 1 s + lit sample + dark sample.
-        assertEquals(1_500L + 2 * (1_000L + 1_500L + 1_500L), slept.sum())
-        assertEquals(1_000L, slept[3], "settle time after lighting the first model")
+        assertEquals(6_000L + 1_500L + 2 * (1_000L + 1_500L + 1_500L), slept.sum())
+        assertEquals(6_000L, slept[0], "supplies warm up on black data before the first baseline")
+        assertEquals(1_000L, slept[4], "settle time after lighting the first model")
+    }
+
+    @Test
+    fun `dark between models keeps FPP sending black to the model, never stops test mode`() {
+        val calls = mutableListOf<String>()
+        val c = FakeCircuit(380.0, mapOf("A" to 5.0))
+        PowerProbe(c.meter, cfg, sleep = {}).measure(listOf(target("A")), { calls += "light ${it.name}" }, { calls += "black ${it.name}" })
+        assertEquals(listOf("black A", "light A", "black A"), calls)
     }
 
     @Test

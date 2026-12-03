@@ -45,25 +45,29 @@ class PowerProbe(
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     /**
-     * [light] lights one model alone; [dark] turns everything off. Calls [onEach] per model
-     * (abort checks, progress) before lighting it.
+     * [light] lights one model alone; [dark] sends black to it, so FPP keeps sending data. Stopping
+     * FPP's test mode instead lets every board drop its pixel supplies after a few seconds, which
+     * swings the circuit by about 300 W (measured 2026-12-02) and drowns any one model.
+     * Calls [onEach] per model (abort checks, progress) before lighting it.
      */
     fun measure(
         targets: List<ModelTarget>,
         light: (ModelTarget) -> Unit,
-        dark: () -> Unit,
+        dark: (ModelTarget) -> Unit,
         onEach: (Int, ModelTarget) -> Unit = { _, _ -> },
     ): Map<String, PowerReading> {
         if (targets.isEmpty()) return emptyMap()
         val out = linkedMapOf<String, PowerReading>()
-        dark()
+        // Data wakes every board's supplies: let them come up before the first baseline.
+        dark(targets.first())
+        sleep(cfg.warmupMs)
         var before = sample(cfg.darkMs)
         for ((i, t) in targets.withIndex()) {
             onEach(i, t)
             light(t)
             sleep(cfg.settleMs)
             val lit = sample((cfg.holdMs - cfg.settleMs).coerceAtLeast(cfg.sampleMs))
-            dark()
+            dark(t)
             val after = sample(cfg.darkMs)
             out[t.name] = PowerReading(before, lit, after)
             before = after

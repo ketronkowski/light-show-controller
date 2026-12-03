@@ -203,6 +203,8 @@ data class PreShowProperties(
         val sampleMs: Long = 500,
         /** Dark time sampled before the first model and between models (the baseline). */
         val darkMs: Long = 2000,
+        /** Black data sent this long before the first baseline, so every board's pixel supplies are up and steady. */
+        val warmupMs: Long = 6000,
         /** How long each model stays lit. */
         val holdMs: Long = 3000,
         /** Readings in the first part of [holdMs] are skipped while the power supplies settle. */
