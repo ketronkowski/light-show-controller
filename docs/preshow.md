@@ -346,9 +346,11 @@ under 1 W of noise), and a model lit alone raises it by several watts.
 When `power.shelly-url` is set, the camera sweep runs as before, then (while the boards are still
 powered and FPP is still in test mode) every model the camera graded **OFF**, plus every model **not
 in the camera's view**, is lit alone again at the same test color (`color`, 50% gray; never brighter):
-2 s dark, 3 s lit (the first second skipped while the supplies settle), 2 s dark, reading the
+black data for `warmup-ms` (6 s) first, then per model 2 s dark, 3 s lit (the first second skipped while the supplies settle), 2 s dark, reading the
 Shelly's local API (`/rpc/Switch.GetStatus`, `apower`) every 0.5 s and taking the median. Its "jump"
-is the lit reading minus the higher of the two dark readings.
+is the lit reading minus the higher of the two dark readings. "Dark" means sending black to the model, never stopping test mode:
+without data every board drops its pixel supplies after a few seconds, a swing of about 300 W
+(measured 2026-12-02) that buries any one model.
 
 | Camera | Power jump vs its usual | Report |
 | --- | --- | --- |
@@ -375,7 +377,8 @@ preshow:
 At 50% gray most props move the Shelly by only 1-3 W (first power calibration, 2026-12-02), so
 power can only judge the larger ones. Models in `bright-models` are lit at `bright-color`
 (#FFFFFF) for their power reading only, in the recheck and the power calibration; the camera sweep
-always uses `color`. Kevin chose this for the floods only (2026-12-02). After changing the list,
+always uses `color`. Kevin tried this for the floods (2026-12-02), but a single flood adds only
+0-4 W in any color, so floods are soft models in the camera test instead and power isn't used for them. After changing the list,
 re-learn just those: `POST /api/lighttest/calibrate-power?models=Flood*`.
 
 The app needs HTTP to the Shelly from the cluster (it already reaches 192.168.1.41).

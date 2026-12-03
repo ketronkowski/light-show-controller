@@ -230,6 +230,8 @@ class LightTestService(
     }
 
     companion object {
+        /** "Dark" for power readings: still sending data, so the boards' supplies stay up. */
+        private const val BLACK = "#000000"
         private val NULL_NAME = Regex("^null\\b", RegexOption.IGNORE_CASE)
 
         /** New calibrations replace old ones by name, in the layout's order; models no longer in the layout drop out. */
@@ -314,7 +316,7 @@ class LightTestService(
         val readings = try {
             PowerProbe(meter!!, pc).measure(names.map { targets.getValue(it) },
                 light = { lighter.light(host, it.firstChannel, it.lastChannel, powerColor(it.name)) },
-                dark = { lighter.stop(host) },
+                dark = { lighter.light(host, it.firstChannel, it.lastChannel, BLACK) },
             ) { i, t ->
                 if (abort.get()) throw LightTestAborted()
                 progress = progress.copy(job = "test", done = i, total = names.size, message = "power check: ${t.name} (${t.where})")
@@ -357,7 +359,7 @@ class LightTestService(
                 sweep(host, emptyList(), "power calibration", boards = todo.mapNotNull { it.boardIp }.distinct(), afterSweep = {
                     readings = PowerProbe(meter!!, cfg.power).measure(todo,
                         light = { lighter.light(host, it.firstChannel, it.lastChannel, powerColor(it.name)) },
-                        dark = { lighter.stop(host) },
+                        dark = { lighter.light(host, it.firstChannel, it.lastChannel, BLACK) },
                     ) { i, t ->
                         if (abort.get()) throw LightTestAborted()
                         progress = progress.copy(done = i, total = todo.size, message = "power: ${t.name} (${t.where})")
