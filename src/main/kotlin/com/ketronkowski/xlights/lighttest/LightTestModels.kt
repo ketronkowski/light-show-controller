@@ -110,7 +110,23 @@ data class LightRun(
     val calibratedAt: Instant? = null,
     /** Typical gain against calibration before scaling; far under 1 means a dark or moved view. */
     val typicalLevel: Double? = null,
+    /** Port-level power check of small models (floods), when configured. */
+    val portPower: List<PortPower> = emptyList(),
 )
+
+/** One board port of small models (floods) lit together for the power meter. */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class PortPower(
+    val controller: String,
+    val port: Int,
+    val models: List<String>,
+    val verdict: PowerVerdict,
+    /** Watts the circuit rose by with the whole port lit. */
+    val watts: Double? = null,
+) {
+    @get:com.fasterxml.jackson.annotation.JsonIgnore
+    val where: String get() = "$controller port $port"
+}
 
 /** Progress of a calibration or manual test, for the page. */
 data class LightTestStatus(

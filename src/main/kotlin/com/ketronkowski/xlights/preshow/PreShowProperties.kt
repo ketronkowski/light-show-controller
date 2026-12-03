@@ -228,6 +228,14 @@ data class PreShowProperties(
          */
         val brightModels: List<String> = emptyList(),
         val brightColor: String = "#FFFFFF",
+        /**
+         * Port check: models (name patterns, e.g. `Flood*`) too small to measure one by one. Every
+         * board port holding them is lit as one group at [brightColor] after the camera pass; a port
+         * that adds less than [portMinWatts] is reported dark (fuse, power or data). Measured
+         * 2026-12-03: 3 floods +7.6 W, 4 floods +9.1 W at full white, baseline noise about 1.5 W.
+         */
+        val portModels: List<String> = emptyList(),
+        val portMinWatts: Double = 4.0,
     ) {
         val configured: Boolean get() = shellyUrl.isNotBlank()
     }

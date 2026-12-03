@@ -106,6 +106,10 @@ class LightTestChecker(
                 out += CheckResult.warn(LAYER, "Model lit", m.name, "$why$suffix")
             }
             val missed = tested.filter { it.cameraMissed }
+            for (pp in run.portPower.filter { it.verdict == PowerVerdict.NONE }) {
+                out += CheckResult.warn(LAYER, "Port lit (power)", pp.where,
+                    "drew no power at full white (%+.1f W) with its %d models lit: %s. Fuse, power or data$suffix".format(pp.watts ?: 0.0, pp.models.size, pp.models.joinToString()))
+            }
             val away = run.results.filter { it.status == LightStatus.NOT_IN_VIEW && it.power != null }
             val lit = tested.size - off.size
             val dim = tested.count { it.status == LightStatus.DIM }
@@ -114,6 +118,11 @@ class LightTestChecker(
                 if (notInView > 0) add("$notInView not in the camera's view")
                 if (hidden.isNotEmpty()) add("not seen, may be hidden: ${hidden.joinToString { it.name }}")
                 if (dim > 0) add("$dim dimmer than at calibration (twilight or part of a string; not a failure)")
+                run.portPower.takeIf { it.isNotEmpty() }?.let { pp ->
+                    val ok = pp.count { it.verdict == PowerVerdict.LIT }
+                    val unsure = pp.filter { it.verdict == PowerVerdict.UNSURE }
+                    add("$ok of ${pp.size} flood ports drawing power" + if (unsure.isNotEmpty()) " (${unsure.joinToString { it.where }} unsure)" else "")
+                }
                 if (missed.isNotEmpty()) add("camera missed but power shows lit: ${missed.joinToString { "${it.name} ${it.powerNote}" }}")
                 away.filter { it.power == PowerVerdict.LIT }.takeIf { it.isNotEmpty() }?.let { add("out of view, lit by power: ${it.size}") }
                 away.filter { it.power == PowerVerdict.NONE || it.power == PowerVerdict.LOW }.takeIf { it.isNotEmpty() }?.let { l ->
