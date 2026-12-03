@@ -219,6 +219,13 @@ data class PreShowProperties(
         val includeNotInView: Boolean = true,
         /** With more models OFF than this, something bigger is down: recheck only the first model on each dark port. */
         val maxModels: Int = 15,
+        /**
+         * Models (names, `*` wildcards, e.g. `Flood*`) that draw too little at the test color for the
+         * meter to see. Their power recheck and power calibration light them at [brightColor] instead,
+         * for [holdMs] only. The camera sweep always uses the normal test color.
+         */
+        val brightModels: List<String> = emptyList(),
+        val brightColor: String = "#FFFFFF",
     ) {
         val configured: Boolean get() = shellyUrl.isNotBlank()
     }

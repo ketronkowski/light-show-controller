@@ -50,10 +50,11 @@ class LightTestController(
     /**
      * Starts the power calibration in the background: lights every model alone (about 5 s each)
      * and learns how many watts the show circuit rises by. Run once after a show.
+     * `?models=Flood*` re-learns only the models matching that name pattern.
      */
     @PostMapping("/calibrate-power")
-    fun calibratePower(): ResponseEntity<Any> = try {
-        ResponseEntity.accepted().body(lights.startPowerCalibration())
+    fun calibratePower(@RequestParam(required = false) models: String?): ResponseEntity<Any> = try {
+        ResponseEntity.accepted().body(lights.startPowerCalibration(models))
     } catch (e: LightTestBusyException) {
         ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to e.message))
     } catch (e: IllegalStateException) {

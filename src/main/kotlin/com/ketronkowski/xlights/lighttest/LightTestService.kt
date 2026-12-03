@@ -313,7 +313,7 @@ class LightTestService(
         val refs = cal.models.associate { it.name to it.wattsRef }
         val readings = try {
             PowerProbe(meter!!, pc).measure(names.map { targets.getValue(it) },
-                light = { lighter.light(host, it.firstChannel, it.lastChannel, cfg.color) },
+                light = { lighter.light(host, it.firstChannel, it.lastChannel, powerColor(it.name)) },
                 dark = { lighter.stop(host) },
             ) { i, t ->
                 if (abort.get()) throw LightTestAborted()
@@ -328,7 +328,7 @@ class LightTestService(
         return results.map { r ->
             val reading = readings[r.name] ?: return@map r
             val ref = refs[r.name]
-            r.copy(power = PowerProbe.grade(reading, ref, pc), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
+            r.copy(power = PowerProbe.grade(reading, ref, pc, calibrated = cal.powerCalibratedAt != null), watts = round1(reading.jump), wattsRef = ref?.let { round1(it) })
         }
     }
 
@@ -336,7 +336,7 @@ class LightTestService(
      * Starts the power calibration in the background: lights every model alone and saves how
      * many watts the circuit rose by, next to its camera calibration. About 5 s a model.
      */
-    fun startPowerCalibration(): LightTestStatus {
+    fun startPowerCalibration(only: String? = null): LightTestStatus {
         check(powerOn) { "Can't calibrate power: preshow.lights.power.shelly-url isn't set" }
         val cal = checkNotNull(calibration()) { "Can't calibrate power: run the camera calibration first" }
         val controllers = parser.parse(xlightsDir)
@@ -349,11 +349,14 @@ class LightTestService(
             try {
                 val (targets, _) = targets(controllers, host!!)
                 val byName = targets.associateBy { it.name }
-                val todo = cal.models.mapNotNull { byName[it.name] }
+                // [only] (a name pattern such as `Flood*`) re-learns just those models; the rest keep their values.
+                val only = only?.takeIf { it.isNotBlank() }?.let { LightTestChecker.globRegex(it) }
+                val todo = cal.models.filter { only == null || only.matches(it.name) }.mapNotNull { byName[it.name] }
+                check(todo.isNotEmpty()) { "no models match $only" }
                 var readings: Map<String, PowerReading> = emptyMap()
                 sweep(host, emptyList(), "power calibration", boards = todo.mapNotNull { it.boardIp }.distinct(), afterSweep = {
                     readings = PowerProbe(meter!!, cfg.power).measure(todo,
-                        light = { lighter.light(host, it.firstChannel, it.lastChannel, cfg.color) },
+                        light = { lighter.light(host, it.firstChannel, it.lastChannel, powerColor(it.name)) },
                         dark = { lighter.stop(host) },
                     ) { i, t ->
                         if (abort.get()) throw LightTestAborted()
@@ -382,6 +385,10 @@ class LightTestService(
         }
         return status()
     }
+
+    /** The color for a model's power reading: the test color, or [PreShowProperties.PowerCheck.brightColor] for bright models. */
+    private fun powerColor(name: String): String =
+        if (cfg.power.brightModels.any { LightTestChecker.globRegex(it).matches(name) }) cfg.power.brightColor else cfg.color
 
     private fun round1(v: Double) = Math.round(v * 10) / 10.0
 

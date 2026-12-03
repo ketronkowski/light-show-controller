@@ -369,7 +369,14 @@ preshow:
   lights:
     power:
       shelly-url: http://192.168.1.41   # blank = off (camera only)
+      bright-models: ["Flood*"]         # power reading only: full white for 3 s
 ```
+
+At 50% gray most props move the Shelly by only 1-3 W (first power calibration, 2026-12-02), so
+power can only judge the larger ones. Models in `bright-models` are lit at `bright-color`
+(#FFFFFF) for their power reading only, in the recheck and the power calibration; the camera sweep
+always uses `color`. Kevin chose this for the floods only (2026-12-02). After changing the list,
+re-learn just those: `POST /api/lighttest/calibrate-power?models=Flood*`.
 
 The app needs HTTP to the Shelly from the cluster (it already reaches 192.168.1.41).
 
