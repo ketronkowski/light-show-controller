@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 
 class PowerCheckTest {
-    private val cfg = PreShowProperties.PowerCheck(shellyUrl = "http://shelly", sampleMs = 500, darkMs = 2000, holdMs = 3000, settleMs = 1000)
+    private val cfg = PreShowProperties.PowerCheck(shellyUrl = "http://shelly", sampleMs = 500, darkMs = 2000, holdMs = 3000, settleMs = 1000, darkSettleMs = 2000)
 
     /** A circuit at [base] W with nothing else changing; each lit model adds its own watts. */
     private class FakeCircuit(val base: Double, val draw: Map<String, Double>, val noise: List<Double> = listOf(0.0)) {
@@ -52,9 +52,10 @@ class PowerCheckTest {
         PowerProbe(c.meter, cfg, sleep = { slept += it }).measure(listOf(target("A"), target("B")), { c.lit = it.name }, { _ -> c.lit = null })
         // Each 2 s sample is 4 reads 0.5 s apart (1.5 s of sleeping). First dark, then per model:
         // settle 1 s + lit sample + dark sample.
-        assertEquals(6_000L + 1_500L + 2 * (1_000L + 1_500L + 1_500L), slept.sum())
+        assertEquals(6_000L + 1_500L + 2 * (1_000L + 1_500L + 2_000L + 1_500L), slept.sum())
         assertEquals(6_000L, slept[0], "supplies warm up on black data before the first baseline")
         assertEquals(1_000L, slept[4], "settle time after lighting the first model")
+        assertEquals(2_000L, slept[8], "the meter catches up after going dark before the baseline")
     }
 
     @Test
@@ -63,6 +64,19 @@ class PowerCheckTest {
         val c = FakeCircuit(380.0, mapOf("A" to 5.0))
         PowerProbe(c.meter, cfg, sleep = {}).measure(listOf(target("A")), { calls += "light ${it.name}" }, { calls += "black ${it.name}" })
         assertEquals(listOf("black A", "light A", "black A"), calls)
+    }
+
+    @Test
+    fun `a meter that lags behind the lights doesn't drag the jump down`() {
+        // The Shelly shows each change about 1.5 s late (seen 2026-12-03).
+        var now = 0L
+        val changes = mutableListOf(0L to 380.0)
+        val meter = PowerMeter { changes.last { it.first <= now - 1500 }.second }
+        changes.add(0, -10_000L to 380.0)
+        val probe = PowerProbe(meter, cfg, sleep = { now += it })
+        val r = probe.measure(listOf(target("A")), { changes += now to 390.0 }, { _ -> changes += now to 380.0 }).getValue("A")
+        assertEquals(10.0, r.jump, 0.01)
+        assertEquals(0.0, r.drift, 0.01)
     }
 
     @Test
