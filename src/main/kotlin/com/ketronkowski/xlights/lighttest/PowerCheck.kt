@@ -37,7 +37,7 @@ data class PowerReading(val before: Double, val lit: Double, val after: Double) 
 /**
  * Lights models one at a time and measures the circuit's rise. Each model's "after" dark
  * reading is the next one's "before", so a model costs [PreShowProperties.PowerCheck.holdMs]
- * plus [PreShowProperties.PowerCheck.darkMs].
+ * plus [PreShowProperties.PowerCheck.darkSettleMs] and [PreShowProperties.PowerCheck.darkMs].
  */
 class PowerProbe(
     private val meter: PowerMeter,
@@ -68,6 +68,9 @@ class PowerProbe(
             sleep(cfg.settleMs)
             val lit = sample((cfg.holdMs - cfg.settleMs).coerceAtLeast(cfg.sampleMs))
             dark(t)
+            // The meter lags: without this, the "after" baseline still holds the lit model's tail,
+            // which pushed jumps down (often below zero) and made the next model's baseline drift.
+            sleep(cfg.darkSettleMs)
             val after = sample(cfg.darkMs)
             out[t.name] = PowerReading(before, lit, after)
             before = after
