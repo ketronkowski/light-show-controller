@@ -205,10 +205,14 @@ data class PreShowProperties(
         val darkMs: Long = 2000,
         /** Black data sent this long before the first baseline, so every board's pixel supplies are up and steady. */
         val warmupMs: Long = 6000,
-        /** How long each model stays lit. */
-        val holdMs: Long = 3000,
-        /** Readings in the first part of [holdMs] are skipped while the power supplies settle. */
-        val settleMs: Long = 1000,
+        /**
+         * How long each model stays lit. The Shelly's reading lags 1-2 s behind a change (seen on
+         * 2026-12-03), so the first [settleMs] of it is skipped and only the rest is sampled.
+         */
+        val holdMs: Long = 4000,
+        val settleMs: Long = 2000,
+        /** After going dark, skip this long (the reading still shows the lit model) before the baseline. */
+        val darkSettleMs: Long = 2000,
         /** Without a learned value, a jump of at least this many watts means "lit". Smaller learned jumps are too small to judge. */
         val minWatts: Double = 3.0,
         /** At or above this share of the model's usual jump, it lit. */
