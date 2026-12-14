@@ -16,7 +16,14 @@ import kotlin.io.path.readText
 /** A run of pixels to light, relative to the start of the port (stop is exclusive). */
 data class PaintRange(val start: Int, val stop: Int, val color: String)
 
-/** Where a port's pixels live on the device: its hardware bus and the segment that covers it. */
+/** One WLED segment that holds some of a port's pixels (stop exclusive, device pixels). */
+data class SegmentPart(val id: Int, val start: Int, val stop: Int, val on: Boolean = true)
+
+/**
+ * Where a port's pixels live on the device: its hardware bus and the WLED segments over it.
+ * After Fix a port usually has one segment per xLights model (nulls switched off); the
+ * finder paints across all of them. [segmentId]/[segmentStart]/[segmentStop] are the first.
+ */
 data class MeasureTarget(
     val ip: String,
     val port: Int,          // 1-based output number, as labelled on the board
@@ -29,6 +36,9 @@ data class MeasureTarget(
     // restore them if the app restarts mid-measure and forgets its session.
     val originalOn: Boolean? = null,
     val originalBri: Int? = null,
+    val parts: List<SegmentPart> = listOf(SegmentPart(segmentId, segmentStart, segmentStop)),
+    // Segments that were switched off (nulls): lit while measuring, switched off again after.
+    val offSegments: List<Int> = parts.filter { !it.on }.map { it.id },
 )
 
 /**
@@ -65,8 +75,8 @@ class MeasureService(
         val previous = sessions[ip]
         val original = previous?.let { it.originalOn to it.originalBri }
             ?: apiClient.fetchState(ip).let { it.on to it.bri }
-        if (previous != null && previous.target.segmentId != target.segmentId) {
-            unfreeze(ip, previous.target.segmentId)
+        if (previous != null && previous.target.port != target.port) {
+            unfreeze(ip, previous.target.parts.map { it.id }, previous.target.offSegments)
         }
         sessions[ip] = Session(target, original.first, original.second)
         apiClient.postState(ip, mapOf("on" to true, "bri" to clampBri(brightness), "lor" to 2))
@@ -79,7 +89,7 @@ class MeasureService(
         val body = buildMap<String, Any?> {
             put("on", true)
             if (brightness != null) put("bri", clampBri(brightness))
-            put("seg", listOf(mapOf("id" to session.target.segmentId, "i" to individualLeds(session.target, ranges))))
+            put("seg", segmentLeds(session.target, ranges))
         }
         apiClient.postState(ip, body)
     }
@@ -90,11 +100,10 @@ class MeasureService(
      * "restore" the measuring brightness. With no session at all, a [port] still lets it
      * unfreeze that port's segment; live data is always turned back on.
      */
-    fun stop(ip: String, port: Int? = null, restoreOn: Boolean? = null, restoreBri: Int? = null) {
+    fun stop(ip: String, port: Int? = null, restoreOn: Boolean? = null, restoreBri: Int? = null, offSegments: List<Int>? = null) {
         val session = sessions.remove(ip)
-        val segmentId = session?.target?.segmentId
-            ?: port?.let { resolveTarget(apiClient.fetchDevice(ip), it).segmentId }
-        if (segmentId != null) unfreeze(ip, segmentId)
+        val target = session?.target ?: port?.let { resolveTarget(apiClient.fetchDevice(ip), it) }
+        if (target != null) unfreeze(ip, target.parts.map { it.id }, offSegments ?: session?.target?.offSegments ?: emptyList())
         val on = restoreOn ?: session?.originalOn
         val bri = restoreBri ?: session?.originalBri
         apiClient.postState(ip, buildMap {
@@ -201,8 +210,10 @@ class MeasureService(
     private fun defaultPlan(): String =
         javaClass.getResourceAsStream("/measure/default-plan.json")!!.bufferedReader().readText()
 
-    private fun unfreeze(ip: String, segmentId: Int) {
-        apiClient.postState(ip, mapOf("seg" to listOf(mapOf("id" to segmentId, "frz" to false))))
+    private fun unfreeze(ip: String, ids: List<Int>, offIds: List<Int>) {
+        apiClient.postState(ip, mapOf("seg" to ids.map { id ->
+            if (id in offIds) mapOf("id" to id, "frz" to false, "on" to false) else mapOf("id" to id, "frz" to false)
+        }))
     }
 
     companion object {
@@ -216,11 +227,41 @@ class MeasureService(
             val bus = device.busses.getOrNull(port - 1)
                 ?: throw IllegalArgumentException("${device.name} has ${device.busses.size} outputs; there is no port $port")
             val busStop = bus.start + bus.len
-            val seg = device.segments.firstOrNull { it.start <= bus.start && it.stop >= busStop }
-                ?: throw IllegalArgumentException(
-                    "No single WLED segment on ${device.name} covers port $port (LEDs ${bus.start}-${busStop - 1}). " +
-                        "Make one segment span the whole port, then try again.")
-            return MeasureTarget(device.ipAddress, port, bus.start, bus.len, seg.id, seg.start, seg.stop)
+            val parts = device.segments
+                .filter { it.stop > it.start && it.start < busStop && it.stop > bus.start }
+                .sortedBy { it.start }
+                .map { SegmentPart(it.id, it.start, it.stop, it.on) }
+            if (parts.isEmpty()) throw IllegalArgumentException(
+                "No WLED segment on ${device.name} covers port $port (LEDs ${bus.start}-${busStop - 1}). " +
+                    "Run Fix on the home page, then try again.")
+            val first = parts.first()
+            return MeasureTarget(device.ipAddress, port, bus.start, bus.len, first.id, first.start, first.stop, parts = parts)
+        }
+
+        /**
+         * `seg` entries for a paint: each segment over the port gets the part of the picture
+         * that falls inside it, as segment-relative `[start, stop, "RRGGBB"]` triples after
+         * a black base, and is switched on (nulls are off after Fix).
+         */
+        fun segmentLeds(target: MeasureTarget, ranges: List<PaintRange>): List<Map<String, Any>> {
+            ranges.forEach { require(HEX.matches(it.color)) { "Color '${it.color}' must be 6 hex digits" } }
+            return target.parts.mapNotNull { part ->
+                // This segment's share of the port, port-relative.
+                val from = maxOf(part.start, target.busStart) - target.busStart
+                val to = minOf(part.stop, target.busStart + target.busLen) - target.busStart
+                if (to <= from) return@mapNotNull null
+                val offset = target.busStart - part.start          // port pixel p is segment pixel p + offset
+                val leds = mutableListOf<Any>(from + offset, to + offset, "000000")
+                for (r in ranges) {
+                    val a = maxOf(r.start, from)
+                    val b = minOf(r.stop, to)
+                    if (b <= a) continue
+                    leds += a + offset
+                    leds += b + offset
+                    leds += r.color.uppercase()
+                }
+                mapOf("id" to part.id, "on" to true, "i" to leds)
+            }
         }
 
         /**

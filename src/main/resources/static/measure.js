@@ -298,7 +298,7 @@ async function paintNow() {
       }
       // Done was tapped while we were reconnecting: release the controller again.
       if (!session) {
-        await api('stop', { method: 'POST', body: JSON.stringify({ ip: s0.ip, port: s0.port, restoreOn: s0.restoreOn, restoreBri: s0.restoreBri }) }).catch(() => {});
+        await api('stop', { method: 'POST', body: JSON.stringify({ ip: s0.ip, port: s0.port, restoreOn: s0.restoreOn, restoreBri: s0.restoreBri, offSegments: s0.offSegments }) }).catch(() => {});
         return;
       }
       paintAgain = true;
@@ -320,7 +320,7 @@ async function startSession() {
       method: 'POST',
       body: JSON.stringify({ ip: c.ip, port: p.port, brightness: Number($('bri').value) }),
     });
-    session = { ip: c.ip, port: p.port, busLen: t.busLen, restoreOn: t.originalOn, restoreBri: t.originalBri };
+    session = { ip: c.ip, port: p.port, busLen: t.busLen, restoreOn: t.originalOn, restoreBri: t.originalBri, offSegments: t.offSegments || [] };
     $('startBtn').disabled = true;
     $('stopBtn').disabled = false;
     startBlink();
@@ -336,12 +336,12 @@ async function startSession() {
 
 async function stopSession() {
   if (!session) return;
-  const { ip, port: portNo, restoreOn, restoreBri } = session;
+  const { ip, port: portNo, restoreOn, restoreBri, offSegments } = session;
   session = null;
   clearInterval(blinkTimer);
   blinkTimer = null;
   try {
-    await api('stop', { method: 'POST', body: JSON.stringify({ ip, port: portNo, restoreOn, restoreBri }) });
+    await api('stop', { method: 'POST', body: JSON.stringify({ ip, port: portNo, restoreOn, restoreBri, offSegments }) });
     setStatus('Controller restored. Live data from FPP/xLights is accepted again.');
   } catch (e) {
     setStatus('Restore failed: ' + e.message + ' (a reboot of the controller also restores it)', true);
@@ -764,7 +764,7 @@ async function init() {
   };
   // Leaving the page with the lights frozen would keep FPP locked out until reboot.
   window.addEventListener('pagehide', () => {
-    if (session) navigator.sendBeacon('api/measure/stop', new Blob([JSON.stringify({ ip: session.ip, port: session.port, restoreOn: session.restoreOn, restoreBri: session.restoreBri })], { type: 'application/json' }));
+    if (session) navigator.sendBeacon('api/measure/stop', new Blob([JSON.stringify({ ip: session.ip, port: session.port, restoreOn: session.restoreOn, restoreBri: session.restoreBri, offSegments: session.offSegments })], { type: 'application/json' }));
   });
 }
 

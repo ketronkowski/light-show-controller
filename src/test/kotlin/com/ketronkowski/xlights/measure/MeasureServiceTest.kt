@@ -60,10 +60,48 @@ class MeasureServiceTest {
     }
 
     @Test
-    fun `rejects a port with no single covering segment`() {
-        val split = device.copy(segments = listOf(WledSegment(0, "a", 0, 100, true), WledSegment(1, "b", 100, 296, true)))
-        assertThrows(IllegalArgumentException::class.java) { MeasureService.resolveTarget(split, 1) }
+    fun `rejects a port with no segment or no such port`() {
+        val none = device.copy(segments = listOf(WledSegment(0, "a", 296, 996, true)))
+        assertThrows(IllegalArgumentException::class.java) { MeasureService.resolveTarget(none, 1) }
         assertThrows(IllegalArgumentException::class.java) { MeasureService.resolveTarget(device, 9) }
+    }
+
+    @Test
+    fun `a port split into one segment per model is painted across all of them`() {
+        // As Fix leaves it: window, null (off), window on port 1 (pixels 0-295).
+        val split = device.copy(segments = listOf(
+            WledSegment(0, "Window - GL", 0, 100, true),
+            WledSegment(1, "Null", 100, 104, false),
+            WledSegment(2, "Window - GR", 104, 296, true),
+        ))
+        val t = MeasureService.resolveTarget(split, 1)
+        assertEquals(listOf(0, 1, 2), t.parts.map { it.id })
+        assertEquals(listOf(1), t.offSegments)
+
+        val seg = MeasureService.segmentLeds(t, listOf(PaintRange(90, 110, "20FF40")))
+        assertEquals(mapOf("id" to 0, "on" to true, "i" to listOf<Any>(0, 100, "000000", 90, 100, "20FF40")), seg[0])
+        assertEquals(mapOf("id" to 1, "on" to true, "i" to listOf<Any>(0, 4, "000000", 0, 4, "20FF40")), seg[1])
+        assertEquals(mapOf("id" to 2, "on" to true, "i" to listOf<Any>(0, 192, "000000", 0, 6, "20FF40")), seg[2])
+    }
+
+    @Test
+    fun `stopping a split port unfreezes every segment and switches the nulls off again`() {
+        val split = device.copy(segments = listOf(
+            WledSegment(0, "Window - GL", 0, 100, true),
+            WledSegment(1, "Null", 100, 104, false),
+            WledSegment(2, "Window - GR", 104, 296, true),
+        ))
+        whenever(apiClient.fetchDevice(ip)).thenReturn(split)
+        service.start(ip, 1, brightness = 80)
+        service.stop(ip)
+
+        val bodies = argumentCaptor<Map<String, Any?>>()
+        verify(apiClient, times(3)).postState(eq(ip), bodies.capture())
+        assertEquals(mapOf("seg" to listOf(
+            mapOf("id" to 0, "frz" to false),
+            mapOf("id" to 1, "frz" to false, "on" to false),
+            mapOf("id" to 2, "frz" to false),
+        )), bodies.allValues[1])
     }
 
     @Test
@@ -100,6 +138,7 @@ class MeasureServiceTest {
         @Suppress("UNCHECKED_CAST")
         val seg = (paint["seg"] as List<Map<String, Any?>>).single()
         assertEquals(2, seg["id"])
+        assertEquals(true, seg["on"])
         assertEquals(listOf<Any>(0, 700, "000000", 0, 91, "20FF40"), seg["i"])
         assertEquals(mapOf("seg" to listOf(mapOf("id" to 2, "frz" to false))), unfreeze)
         assertEquals(mapOf("on" to true, "bri" to 200, "lor" to 0), restore)
