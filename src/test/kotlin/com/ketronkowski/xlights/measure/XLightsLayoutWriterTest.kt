@@ -105,6 +105,55 @@ class XLightsLayoutWriterTest {
     }
 
     @Test
+    fun `chained models are re-linked in the new order, and pre and post nulls keep their roles`() {
+        val chained = effects
+            .replace("""name="Window - A" DisplayAs""", """name="Window - A" ModelChain="" DisplayAs""")
+            .replace("""name="Null - A" DisplayAs""", """name="Null - A" ModelChain="&gt;Window - A" DisplayAs""")
+            .replace("""name="Window - B" DisplayAs""", """name="Window - B" ModelChain="&gt;Null - A" DisplayAs""")
+        dir.resolve("xlights_networks.xml").toFile().writeText(
+            """<Networks><Controller Name="Octa6" IP="1.2.3.4"><network MaxChannels="330"/></Controller></Networks>""")
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText(chained)
+        val controllers = XLightsConfigParser().parse(dir)
+        // A at 0 (no leading spares), B at 45 with 5 pre-null pixels: the gap is all B's pre-null.
+        val r = XLightsLayoutWriter.apply(chained, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":45,"lead":5,"saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        val xml = r.xml
+        // "Null - A" (no pre/post in its name) takes the only target: B's 5-pixel pre-null at 40.
+        assertTrue(xml.contains("""name="Null - A" ModelChain="&gt;Window - A" DisplayAs="Single Line" LayoutGroup="Nulls" Controller="Octa6" StartChannel="!Octa6:151" NumStrings="1" NodesPerString="5""""), xml)
+        assertTrue(xml.contains("""name="Window - B" ModelChain="&gt;Null - A""""), xml)
+        assertTrue(r.changes.none { it.contains("ModelChain") }, r.changes.toString())
+
+        // Now no spares at all between them: the null goes, and B chains straight to A.
+        val r2 = XLightsLayoutWriter.apply(chained, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":40,"saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        assertFalse(r2.xml.contains("""name="Null - A""""), r2.xml)
+        assertTrue(r2.xml.contains("""name="Window - B" ModelChain="&gt;Window - A""""), r2.xml)
+    }
+
+    @Test
+    fun `rotation keeps xLights' long spelling`() {
+        val long = effects.replace("""name="Window - A" DisplayAs="Window Frame"""", """name="Window - A" Rotation="Counter Clockwise" DisplayAs="Window Frame"""")
+        dir.resolve("xlights_networks.xml").toFile().writeText(
+            """<Networks><Controller Name="Octa6" IP="1.2.3.4"><network MaxChannels="330"/></Controller></Networks>""")
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText(long)
+        val r = XLightsLayoutWriter.apply(long, XLightsConfigParser().parse(dir), plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":0,"corner":"br","dir":"ccw","saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        assertTrue(r.xml.contains("""Rotation="Counter Clockwise""""), r.xml)
+        assertTrue(r.changes.none { it.contains("Rotation") }, r.changes.toString())
+    }
+
+    @Test
     fun `ports with nothing saved are left alone, and overlaps stop the port`() {
         val controllers = setUp()
         val none = XLightsLayoutWriter.apply(effects, controllers, plan("""
