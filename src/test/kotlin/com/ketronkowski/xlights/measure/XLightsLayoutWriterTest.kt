@@ -154,6 +154,27 @@ class XLightsLayoutWriterTest {
     }
 
     @Test
+    fun `a model on the next port is never treated as this port's spare`() {
+        // Port 2 grew in WLED (100 -> 110) but xLights still has port 3's placeholder null at
+        // old pixel 110 (port-relative 100), now inside port 2's range.
+        val withNext = effects.replace("</models>", """  <model name="Null - Octa6 Port3" DisplayAs="Single Line" LayoutGroup="Nulls" Controller="Octa6" StartChannel="!Octa6:331" NumStrings="1" NodesPerString="1" StringType="RGB Nodes">
+              <ControllerConnection Port="3"/>
+            </model>
+          </models>""")
+        dir.resolve("xlights_networks.xml").toFile().writeText(
+            """<Networks><Controller Name="Octa6" IP="1.2.3.4"><network MaxChannels="333"/></Controller></Networks>""")
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText(withNext)
+        val r = XLightsLayoutWriter.apply(withNext, XLightsConfigParser().parse(dir), plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":45,"saved":true}
+          ]}]}]}
+        """), { listOf(WledBus(0, 10), WledBus(10, 110), WledBus(120, 1)) }, { 3 })
+        assertTrue(r.xml.contains("""name="Null - Octa6 Port3""""), r.xml)
+        assertTrue(r.changes.none { it.contains("Port3") }, r.changes.toString())
+    }
+
+    @Test
     fun `ports with nothing saved are left alone, and overlaps stop the port`() {
         val controllers = setUp()
         val none = XLightsLayoutWriter.apply(effects, controllers, plan("""
