@@ -1,5 +1,6 @@
 package com.ketronkowski.xlights.xlights
 
+import com.ketronkowski.xlights.domain.WindowFrameShape
 import com.ketronkowski.xlights.domain.XLightsController
 import com.ketronkowski.xlights.domain.XLightsModel
 import org.slf4j.LoggerFactory
@@ -136,6 +137,7 @@ class XLightsConfigParser {
                 channelCount   = channelCount,
                 isNull         = isNull,
                 bytesPerNode   = if (el.getAttribute("StringType").contains("RGBW", ignoreCase = true)) 4 else 3,
+                frame          = windowFrameShape(el),
             )
             log.debug("Parsed model: {}  ctrl={}  start={}  ch={}  null={}", name, controllerName, startChannel, channelCount, isNull)
         }
@@ -200,11 +202,8 @@ class XLightsConfigParser {
         }
 
         // Window Frame: TopNodes + BottomNodes + 2×SideNodes
-        if (el.getAttribute("DisplayAs").equals("Window Frame", ignoreCase = true)) {
-            val top    = el.getAttribute("TopNodes").toIntOrNull() ?: 0
-            val bottom = el.getAttribute("BottomNodes").toIntOrNull() ?: 0
-            val side   = el.getAttribute("SideNodes").toIntOrNull() ?: 0
-            val total  = top + bottom + side * 2
+        windowFrameShape(el)?.let { f ->
+            val total = f.top + f.bottom + f.side * 2
             if (total > 0) return total * bytesPerNode
         }
 
@@ -243,6 +242,26 @@ class XLightsConfigParser {
 
         log.warn("Cannot determine channel count for model '{}' — skipping", modelName)
         return null
+    }
+
+    // Window Frame sides: TopNodes/SideNodes/BottomNodes, or parm1/parm2/parm3 in older files
+    // (xLights reads them the same way). Start: Dir L/R and StartSide T/B; Rotation
+    // "CW"/"Clockwise" or "CCW"/"Counter Clockwise".
+    private fun windowFrameShape(el: Element): WindowFrameShape? {
+        if (!el.getAttribute("DisplayAs").equals("Window Frame", ignoreCase = true)) return null
+        fun count(attr: String, parm: String) =
+            (el.getAttribute(attr).toIntOrNull() ?: el.getAttribute(parm).toIntOrNull() ?: 0).coerceAtLeast(0)
+        val dirAttr = el.getAttribute("Dir").trim().uppercase()
+        val startSide = el.getAttribute("StartSide").trim().uppercase()
+        val corner = if (dirAttr.isEmpty() && startSide.isEmpty()) null else
+            (if (startSide.startsWith("T")) "t" else "b") + (if (dirAttr.startsWith("R")) "r" else "l")
+        val rotation = el.getAttribute("Rotation").trim().lowercase()
+        val dir = when {
+            rotation.isEmpty() -> null
+            rotation == "cw" || rotation == "clockwise" -> "cw"
+            else -> "ccw"
+        }
+        return WindowFrameShape(count("TopNodes", "parm1"), count("SideNodes", "parm2"), count("BottomNodes", "parm3"), corner, dir)
     }
 
     private fun buildDoc(file: Path) =

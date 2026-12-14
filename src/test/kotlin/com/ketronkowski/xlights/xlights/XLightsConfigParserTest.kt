@@ -89,6 +89,28 @@ class XLightsConfigParserTest {
     }
 
     @Test
+    fun `reads Window Frame sides and start from either attribute style`(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        dir.resolve("xlights_networks.xml").toFile().writeText("""
+            <Networks><Controller Name="Octa6" IP="1.2.3.4"><network MaxChannels="900"/></Controller></Networks>
+        """.trimIndent())
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText("""
+            <xrgb><models>
+              <model name="W1" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:1" TopNodes="17" SideNodes="29" BottomNodes="16" Dir="R" StartSide="B" Rotation="CCW" StringType="RGB Nodes"/>
+              <model name="W2" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:301" parm1="19" parm2="21" parm3="0" Dir="L" StartSide="T" Rotation="Clockwise" StringType="RGB Nodes"/>
+              <model name="W3" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:601" parm1="10" parm2="5" parm3="10" StringType="RGB Nodes"/>
+            </models></xrgb>
+        """.trimIndent())
+
+        val m = parser.parse(dir).single().models.associateBy { it.name }
+
+        assertEquals(com.ketronkowski.xlights.domain.WindowFrameShape(17, 29, 16, "br", "ccw"), m.getValue("W1").frame)
+        assertEquals((17 + 16 + 58) * 3, m.getValue("W1").channelCount)
+        assertEquals(com.ketronkowski.xlights.domain.WindowFrameShape(19, 21, 0, "tl", "cw"), m.getValue("W2").frame)
+        assertEquals(61 * 3, m.getValue("W2").channelCount)
+        assertEquals(com.ketronkowski.xlights.domain.WindowFrameShape(10, 5, 10, null, null), m.getValue("W3").frame)
+    }
+
+    @Test
     fun `keeps only model groups made entirely of the controller's own models`(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         dir.resolve("xlights_networks.xml").toFile().writeText("""
             <Networks>
