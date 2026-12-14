@@ -79,6 +79,32 @@ class XLightsLayoutWriterTest {
     }
 
     @Test
+    fun `unequal sides use the longer count when it fits, else the shorter`() {
+        val controllers = setUp()
+        // A: left 10, right 11, top 10, bottom 10 = 41 measured; B starts right after at 41.
+        // The longer side (11) would make A 42 long and run into B, so A gets 10 (40 pixels).
+        val tight = XLightsLayoutWriter.apply(effects, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[11,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":41,"saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        assertTrue(tight.xml.contains("""name="Window - A" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:31" TopNodes="10" SideNodes="10""""), tight.xml)
+        assertTrue(tight.warnings.any { it.contains("no room for the longer side") }, tight.warnings.toString())
+        // The pixel left over between A (ends 40) and B (41) is a 1-pixel null: "Null - A" reused.
+        assertTrue(tight.xml.contains("""name="Null - A" DisplayAs="Single Line" LayoutGroup="Nulls" Controller="Octa6" StartChannel="!Octa6:151" NumStrings="1" NodesPerString="1""""), tight.xml)
+
+        // With room before B, A gets the longer side (11).
+        val roomy = XLightsLayoutWriter.apply(effects, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[11,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":45,"saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        assertTrue(roomy.xml.contains("""TopNodes="10" SideNodes="11""""), roomy.xml)
+    }
+
+    @Test
     fun `ports with nothing saved are left alone, and overlaps stop the port`() {
         val controllers = setUp()
         val none = XLightsLayoutWriter.apply(effects, controllers, plan("""
