@@ -101,3 +101,9 @@ body.measure > :not(.tabbar) { max-width: 640px; margin-left: auto; margin-right
   .m-runbar { position: static; padding: 0; margin: 0.5rem 0; background: none; border: 0; }
   body.measure.has-tabbar:not(.has-sel-bar) { padding-bottom: calc(44px + 1rem + env(safe-area-inset-bottom, 0px)); }
 }
+
+.m-xl { margin-top: 0.8rem; border-top: 1px solid var(--border, #333); padding-top: 0.6rem; }
+.m-xl h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.m-xl ul { margin: 0.4rem 0; padding-left: 1.2rem; font-size: 0.85rem; }
+.m-xl-note { font-size: 0.85rem; color: var(--text-dim); margin: 0.3rem 0; }
+.m-xl-warn li { color: #f0b040; }

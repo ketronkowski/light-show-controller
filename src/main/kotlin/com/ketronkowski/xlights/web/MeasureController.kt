@@ -25,6 +25,7 @@ data class MeasureStopRequest(
     val restoreBri: Int? = null,
 )
 data class MeasureError(val error: String)
+data class XLightsChanges(val changes: List<String>, val warnings: List<String>, val xml: String, val baseSha256: String, val saved: Boolean)
 
 @RestController
 @RequestMapping("/api/measure")
@@ -53,6 +54,13 @@ class MeasureController(
 
     @DeleteMapping("/plan", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun resetPlan(): String = measureService.resetPlan()
+
+    /** Preview (save=false) or apply (save=true) the measurements to the uploaded xLights layout. */
+    @PostMapping("/xlights")
+    fun sendToXLights(@org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") save: Boolean): XLightsChanges {
+        val (r, base) = measureService.sendToXLights(save)
+        return XLightsChanges(r.changes, r.warnings, r.xml, base, save && r.changes.isNotEmpty())
+    }
 
     @ExceptionHandler(IllegalArgumentException::class)
     fun badRequest(e: IllegalArgumentException) =

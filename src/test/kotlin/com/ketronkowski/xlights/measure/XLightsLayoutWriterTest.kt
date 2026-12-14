@@ -1,0 +1,99 @@
+package com.ketronkowski.xlights.measure
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.ketronkowski.xlights.domain.WledBus
+import com.ketronkowski.xlights.xlights.XLightsConfigParser
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class XLightsLayoutWriterTest {
+
+    @TempDir
+    lateinit var dir: Path
+
+    // Port 1 (pixels 0-9) has an eave; port 2 (pixels 10-109) has two windows with one null between.
+    private val effects = """
+        <xrgb>
+          <models>
+            <model name="Eave" Controller="Octa6" StartChannel="!Octa6:1" NumStrings="1" NodesPerString="10" StringType="RGB Nodes"/>
+            <model name="Window - A" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:31" TopNodes="10" SideNodes="10" BottomNodes="10" StringType="RGB Nodes">
+              <ControllerConnection Port="2"/>
+            </model>
+            <model name="Null - A" DisplayAs="Single Line" LayoutGroup="Nulls" Controller="Octa6" StartChannel="!Octa6:151" NumStrings="1" NodesPerString="5" StringType="RGB Nodes">
+              <ControllerConnection Port="2"/>
+            </model>
+            <model name="Window - B" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:166" TopNodes="10" SideNodes="10" BottomNodes="10" StringType="RGB Nodes"/>
+          </models>
+        </xrgb>
+    """.trimIndent()
+
+    private fun setUp(): List<com.ketronkowski.xlights.domain.XLightsController> {
+        dir.resolve("xlights_networks.xml").toFile().writeText(
+            """<Networks><Controller Name="Octa6" IP="1.2.3.4"><network MaxChannels="330"/></Controller></Networks>""")
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText(effects)
+        return XLightsConfigParser().parse(dir)
+    }
+
+    private val busses = listOf(WledBus(0, 10), WledBus(10, 100))
+
+    private fun plan(json: String) = ObjectMapper().readTree(json)
+
+    @Test
+    fun `writes measured sides, start, orientation and splits the gap into nulls`() {
+        val controllers = setUp()
+        // A: starts 2 pixels into the port (leading spares), 9 up each side, 11 top, 10 bottom.
+        // B: starts at 50 with 3 pre-null pixels of its own; gap 41..50 = 6 post (A) + 3 pre (B).
+        val p = plan("""
+          {"controllers":[{"name":"Octa6","ip":"1.2.3.4","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[9,11,9,10],"first":2,"lead":2,"corner":"br","dir":"ccw","saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["bottom","left","top","right"],"sides":[10,10,10,10],"first":50,"lead":3,"corner":"br","dir":"cw","saved":true}
+          ]}]}]}
+        """)
+        val r = XLightsLayoutWriter.apply(effects, controllers, p, { busses }, { 3 })
+        val xml = r.xml
+
+        assertTrue(xml.contains("""name="Window - A" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:37" TopNodes="11" SideNodes="9" BottomNodes="10""""), xml)
+        assertTrue(xml.contains("""StartSide="B" Dir="R" Rotation="CCW""""), xml)
+        // A ends at 2 + 39 = 41; post-null 41..47 (6), reusing "Null - A".
+        assertTrue(xml.contains("""name="Null - A" DisplayAs="Single Line" LayoutGroup="Nulls" Controller="Octa6" StartChannel="!Octa6:154" NumStrings="1" NodesPerString="6""""), xml)
+        // B's pre-null (47..50) is a new null cloned from "Null - A".
+        assertTrue(xml.contains("""name="Null - Window - B pre""""), xml)
+        assertTrue(xml.contains("""StartChannel="!Octa6:172" NumStrings="1" NodesPerString="3""""), xml)
+        assertTrue(xml.contains("""name="Window - B" DisplayAs="Window Frame" Controller="Octa6" StartChannel="!Octa6:181""""), xml)
+        assertTrue(xml.contains("""Rotation="CW""""), xml)
+        // Leading spares before A: a new 2-pixel null at the port start.
+        assertTrue(xml.contains("""name="Null - Window - A pre""""), xml)
+        assertTrue(xml.contains("""StartChannel="!Octa6:31" NumStrings="1" NodesPerString="2""""), xml)
+        // Untouched model is byte-identical.
+        assertTrue(xml.contains("""<model name="Eave" Controller="Octa6" StartChannel="!Octa6:1" NumStrings="1" NodesPerString="10" StringType="RGB Nodes"/>"""))
+
+        // The result parses back with the measured positions.
+        dir.resolve("xlights_rgbeffects.xml").toFile().writeText(xml)
+        val back = XLightsConfigParser().parse(dir).single().models.associateBy { it.name }
+        assertEquals(39 * 3, back.getValue("Window - A").channelCount)
+        assertEquals(3, back.getValue("Null - Window - B pre").channelCount / 3)
+    }
+
+    @Test
+    fun `ports with nothing saved are left alone, and overlaps stop the port`() {
+        val controllers = setUp()
+        val none = XLightsLayoutWriter.apply(effects, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[{"name":"Window - A","kind":"frame","sideNames":["right"],"sides":[1],"first":0,"saved":false}]}]}]}
+        """), { busses }, { 3 })
+        assertEquals(effects, none.xml)
+        assertTrue(none.changes.isEmpty())
+
+        val overlap = XLightsLayoutWriter.apply(effects, controllers, plan("""
+          {"controllers":[{"name":"Octa6","ports":[{"port":2,"items":[
+            {"name":"Window - A","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":0,"saved":true},
+            {"name":"Window - B","kind":"frame","sideNames":["right","top","left","bottom"],"sides":[10,10,10,10],"first":30,"saved":true}
+          ]}]}]}
+        """), { busses }, { 3 })
+        assertEquals(effects, overlap.xml)
+        assertFalse(overlap.warnings.none { it.contains("runs into") })
+    }
+}

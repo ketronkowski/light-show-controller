@@ -113,7 +113,18 @@
     <div id="results"></div>
     <div class="m-row">
       <button id="copyBtn" type="button">Copy as table</button>
+      <button id="xlBtn" class="action" type="button">Send to xLights</button>
       <button id="resetBtn" class="danger" type="button">Start over from xLights</button>
+    </div>
+    <div id="xlPanel" class="m-xl" hidden>
+      <h3>Changes to the xLights layout</h3>
+      <p class="m-xl-note">Close xLights first: it would overwrite the file the next time it saves. The current file is kept as a backup next to it.</p>
+      <ul id="xlChanges"></ul>
+      <ul id="xlWarnings" class="m-xl-warn"></ul>
+      <div class="m-row">
+        <button id="xlWriteBtn" class="action" type="button">Write into show folder</button>
+        <button id="xlDownloadBtn" type="button">Download file</button>
+      </div>
     </div>
   </section>
 
