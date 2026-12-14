@@ -113,7 +113,11 @@ object XLightsLayoutWriter {
             }
         }
         planned.lastOrNull()?.let {
-            if (it.start + it.len > bus.len) { warnings += "$where: ${it.model.name} ends past the port's ${bus.len} pixels; port skipped."; return }
+            if (it.start + it.len > bus.len) {
+                val saved = if (it.item.path("saved").asBoolean(false)) "" else " It isn't saved yet: measure it (or check the earlier models), save, and send again."
+                warnings += "$where: ${it.model.name} (${it.len} pixels from ${it.start}) ends at ${it.start + it.len}, past the port's ${bus.len} pixels; port skipped.$saved"
+                return
+            }
         }
         if (planned.isEmpty()) return
 
@@ -128,7 +132,12 @@ object XLightsLayoutWriter {
                 val dir = p.item.path("dir").asText(MeasurePlanBuilder.DEFAULT_DIR)
                 edits["StartSide"] = if (corner.startsWith("t")) "T" else "B"
                 edits["Dir"] = if (corner.endsWith("r")) "R" else "L"
-                edits["Rotation"] = if (dir == "cw") "CW" else "CCW"
+                // Keep xLights' own spelling ("CW"/"CCW" or "Clockwise"/"Counter Clockwise").
+                val longForm = (doc.attr(p.model.name, "Rotation") ?: "").length > 3
+                edits["Rotation"] = when {
+                    dir == "cw" -> if (longForm) "Clockwise" else "CW"
+                    else -> if (longForm) "Counter Clockwise" else "CCW"
+                }
             }
             val changed = doc.setAttrs(p.model.name, edits)
             if (changed.isNotEmpty()) changes += "${p.model.name}: ${changed.joinToString()}"
@@ -137,6 +146,9 @@ object XLightsLayoutWriter {
         // 3. Nulls, gap by gap: before the first model, between models, after the last.
         val oldStart = planned.associate { it.model.name to oldSlot(it.model).start }
         val oldEnd = planned.associate { it.model.name to oldSlot(it.model).let { s -> s.start + s.len } }
+        val newStart = linkedMapOf<String, Int>()            // every model on the port afterwards
+        planned.forEach { newStart[it.model.name] = it.start }
+        val removed = mutableSetOf<String>()
         for (i in 0..planned.size) {
             val prev = planned.getOrNull(i - 1)
             val next = planned.getOrNull(i)
@@ -160,8 +172,14 @@ object XLightsLayoutWriter {
                     if (pre > 0) targets += Slot(next.start - pre, pre) to "${next.model.name} pre"
                 }
             }
-            targets.forEachIndexed { k, (slot, label) ->
-                val reuse = existing.getOrNull(k)
+            // Reuse the gap's nulls, matching "pre"/"post" in their names when they have them.
+            val unused = existing.toMutableList()
+            targets.forEach { (slot, label) ->
+                val kind = label.substringAfterLast(' ')
+                val reuse = unused.firstOrNull { it.name.contains(kind, ignoreCase = true) }
+                    ?: unused.firstOrNull { u -> listOf("pre", "post").none { k -> u.name.contains(k, ignoreCase = true) } }
+                    ?: unused.firstOrNull()
+                reuse?.let { unused.remove(it); newStart[it.name] = slot.start }
                 val ch = "!${xc.name}:${(bus.start + slot.start) * bpp + 1}"
                 if (reuse != null) {
                     val edits = linkedMapOf("StartChannel" to ch) + doc.lineCountEdits(reuse.name, slot.len)
@@ -175,13 +193,31 @@ object XLightsLayoutWriter {
                     } else {
                         val name = doc.uniqueName("Null - $label")
                         doc.cloneModel(template, name, xc.name, portNo, ch, slot.len)
+                        newStart[name] = slot.start
                         changes += "$name: new null, ${slot.len} pixels from port pixel ${slot.start}"
                     }
                 }
             }
-            existing.drop(targets.size).forEach {
+            unused.forEach {
                 doc.remove(it.name)
+                removed += it.name
                 changes += "${it.name}: removed (no spare pixels there any more)"
+            }
+        }
+
+        // 4. Model chains: if these models chain (ModelChain=">Previous"), re-link them in
+        //    their new wiring order, so a removed or added null doesn't break the chain.
+        onPort.filter { it.name !in newStart && it.name !in removed && doc.has(it.name) }
+            .forEach { newStart[it.name] = oldSlot(it).start }
+        val order = newStart.entries.sortedBy { it.value }.map { it.key }
+        if (order.any { !doc.attr(it, "ModelChain").isNullOrEmpty() }) {
+            order.forEachIndexed { i, name ->
+                val had = doc.attr(name, "ModelChain")
+                // The first model starts the port: xLights writes "" (or "Beginning") there.
+                val want = if (i == 0) (if (had.equals("Beginning", true)) had!! else "") else ">${order[i - 1]}"
+                if (had == null && want.isEmpty()) return@forEachIndexed
+                val changed = doc.setAttrs(name, mapOf("ModelChain" to want))
+                if (changed.isNotEmpty()) changes += "$name: ${changed.joinToString()}"
             }
         }
     }
