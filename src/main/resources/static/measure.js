@@ -649,7 +649,7 @@ async function previewXLights() {
     setStatus('Could not prepare the xLights changes: ' + e.message, true);
     return;
   }
-  fillList($('xlChanges'), xl.changes.length ? xl.changes : ['No changes: xLights already matches the saved measurements.']);
+  fillList($('xlChanges'), xl.changes.length ? xl.changes : [xl.warnings.length ? 'Nothing to write: see below.' : 'No changes: xLights already matches the saved measurements.']);
   fillList($('xlWarnings'), xl.warnings);
   $('xlWriteBtn').hidden = !window.showDirectoryPicker || !xl.changes.length;
   $('xlDownloadBtn').hidden = !xl.changes.length;

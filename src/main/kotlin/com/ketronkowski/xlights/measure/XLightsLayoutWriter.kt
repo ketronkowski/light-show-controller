@@ -29,7 +29,7 @@ object XLightsLayoutWriter {
     private val NULL_NAME = Regex("^null", RegexOption.IGNORE_CASE)
 
     private data class Slot(val start: Int, val len: Int)              // port-relative pixels
-    private data class Planned(val item: JsonNode, val model: XLightsModel, val start: Int, val len: Int)
+    private data class Planned(val item: JsonNode, val model: XLightsModel, val start: Int, val len: Int, val side: Int? = null)
 
     fun apply(
         effectsXml: String,
@@ -77,12 +77,33 @@ object XLightsLayoutWriter {
             val name = it.path("name").asText()
             val m = xc.models.firstOrNull { x -> x.name.equals(name, ignoreCase = true) }
             if (m == null || !doc.has(m.name)) { warnings += "$where: \"$name\" isn't in the uploaded xLights layout; skipped."; continue }
-            val len = if (it.path("kind").asText() == "frame" && m.frame != null) frameLength(it) else oldSlot(m).len
-            if (it.path("kind").asText() != "frame") {
+            if (it.path("kind").asText() == "frame" && m.frame != null) {
+                val s = sideCounts(it)
+                val side = maxOf(s["left"] ?: 0, s["right"] ?: 0)
+                planned += Planned(it, m, it.path("first").asInt(), (s["top"] ?: 0) + (s["bottom"] ?: 0) + 2 * side, side)
+            } else {
+                val len = oldSlot(m).len
                 val measured = it.path("sides").sumOf { s -> s.asInt() }
                 if (measured != len) warnings += "$where: $name measured $measured pixels but xLights has $len; its shape isn't changed here."
+                planned += Planned(it, m, it.path("first").asInt(), len)
             }
-            planned += Planned(it, m, it.path("first").asInt(), len)
+        }
+        // Unequal left/right: xLights' Window Frame has one side count. Use the longer side when
+        // there's room before the next model (the shorter side's last pixel then lights a spare);
+        // otherwise the shorter one (the longer side's last pixel becomes a spare, in a null).
+        for (i in planned.indices) {
+            val p = planned[i]
+            if (p.side == null) continue
+            val s = sideCounts(p.item)
+            val l = s["left"] ?: 0
+            val r = s["right"] ?: 0
+            if (l == r) continue
+            val limit = planned.getOrNull(i + 1)?.start ?: bus.len
+            val short = minOf(l, r)
+            val fitsLong = p.start + p.len <= limit
+            if (!fitsLong) planned[i] = p.copy(len = p.len - 2 * (p.side - short), side = short)
+            warnings += "$where: ${p.model.name} left $l / right $r differ; xLights' Window Frame has one side count, so it gets ${planned[i].side}" +
+                if (fitsLong) " (one spare pixel past the shorter side lights with it)." else " (no room for the longer side; its last pixel becomes a spare)."
         }
         for (i in 1 until planned.size) {
             val prev = planned[i - 1]
@@ -102,11 +123,7 @@ object XLightsLayoutWriter {
             val f = p.model.frame
             if (p.item.path("kind").asText() == "frame" && f != null) {
                 val s = sideCounts(p.item)
-                val side = maxOf(s["left"] ?: 0, s["right"] ?: 0)
-                if ((s["left"] ?: 0) != (s["right"] ?: 0)) {
-                    warnings += "$where: ${p.model.name} left ${s["left"]} / right ${s["right"]} differ; xLights' Window Frame has one side count, so it gets $side (the shorter side's last pixel is one of the spares)."
-                }
-                edits += doc.frameCountEdits(p.model.name, s["top"] ?: 0, side, s["bottom"] ?: 0)
+                edits += doc.frameCountEdits(p.model.name, s["top"] ?: 0, p.side ?: 0, s["bottom"] ?: 0)
                 val corner = p.item.path("corner").asText(MeasurePlanBuilder.DEFAULT_CORNER)
                 val dir = p.item.path("dir").asText(MeasurePlanBuilder.DEFAULT_DIR)
                 edits["StartSide"] = if (corner.startsWith("t")) "T" else "B"
@@ -175,10 +192,6 @@ object XLightsLayoutWriter {
         return names.zip(counts).toMap()
     }
 
-    private fun frameLength(item: JsonNode): Int {
-        val s = sideCounts(item)
-        return (s["top"] ?: 0) + (s["bottom"] ?: 0) + 2 * maxOf(s["left"] ?: 0, s["right"] ?: 0)
-    }
 }
 
 /** Minimal, format-preserving edits to the `<model>` elements of xlights_rgbeffects.xml. */
