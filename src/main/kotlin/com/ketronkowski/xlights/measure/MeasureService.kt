@@ -150,7 +150,7 @@ class MeasureService(
                         .onFailure { log.warn("Boundary finder plan: {} unreachable: {}", c.name, it.message) }
                         .getOrNull()
                 },
-                channelsPerPixel = { c -> if (c.models.isNotEmpty() && c.models.all { it.bytesPerNode == 4 }) 4 else 3 },
+                channelsPerPixel = ::channelsPerPixel,
             )
             @Suppress("UNCHECKED_CAST")
             if ((plan["controllers"] as List<Any>).isEmpty()) {
@@ -164,6 +164,39 @@ class MeasureService(
             defaultPlan()
         }
     }
+
+    /**
+     * Applies the saved measurements to the uploaded xlights_rgbeffects.xml. With [save] the
+     * app's own copy is replaced too (the previous one kept as a .before-boundary-finder.xml),
+     * so Validate/Fix use the new layout right away. [baseSha256] is the uploaded file's hash,
+     * so the page can check the show folder still holds that same file before overwriting it.
+     */
+    fun sendToXLights(save: Boolean): Pair<LayoutChanges, String> {
+        val effects = xlightsDir.resolve("xlights_rgbeffects.xml")
+        require(effects.exists() && xlightsDir.resolve("xlights_networks.xml").exists()) {
+            "No xLights layout uploaded: upload the show folder on the home page first."
+        }
+        require(planFile.exists()) { "Nothing measured yet: save at least one model first." }
+        val xml = effects.readText()
+        val base = sha256(xml)
+        val result = XLightsLayoutWriter.apply(
+            xml, parser.parse(xlightsDir), objectMapper.readTree(planFile.toFile()),
+            bussesOf = { c -> runCatching { apiClient.fetchDevice(c.ipAddress!!).busses }.getOrNull() },
+            channelsPerPixel = ::channelsPerPixel,
+        )
+        if (save && result.changes.isNotEmpty()) {
+            Files.copy(effects, xlightsDir.resolve("xlights_rgbeffects.before-boundary-finder.xml"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            Files.writeString(effects, result.xml)
+            log.info("Boundary finder results written to the uploaded xLights layout ({} changes)", result.changes.size)
+        }
+        return result to base
+    }
+
+    private fun channelsPerPixel(c: com.ketronkowski.xlights.domain.XLightsController) =
+        if (c.models.isNotEmpty() && c.models.all { it.bytesPerNode == 4 }) 4 else 3
+
+    private fun sha256(s: String) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun defaultPlan(): String =
         javaClass.getResourceAsStream("/measure/default-plan.json")!!.bufferedReader().readText()

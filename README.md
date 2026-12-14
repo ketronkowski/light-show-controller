@@ -101,6 +101,7 @@ A controller that xLights lists with vendor or model `FPP` (or any non-WLED cont
 | `POST` | `/api/measure/start` | Boundary finder: take over one port (`lor: 2`, measuring brightness) |
 | `POST` | `/api/measure/paint` | Set that port's pixels from port-relative color ranges (`seg.i`) |
 | `POST` | `/api/measure/stop` | Unfreeze the segment, restore brightness, accept live data again |
+| `POST` | `/api/measure/xlights` | Preview (`?save=false`) or apply (`?save=true`) the saved measurements to the uploaded xLights layout |
 | `GET` / `PUT` / `DELETE` | `/api/measure/plan` | Read, save, or rebuild from the uploaded xLights layout the measuring plan and results |
 | `POST` | `/api/system/reset` | Factory reset: every reachable WLED device to hardware-default segments + delete all backups and the uploaded config (no backup taken first) |
 
@@ -125,6 +126,8 @@ The marker flashes about once a second so a single pixel is easy to spot from th
 Left and right, and top and bottom, are measured separately because they don't always match. The page flags unequal pairs, since xLights' Window Frame model has a single count for both sides. Unsaved models later on the string move along with each change, and the results table (copyable as Markdown) lists each model's first pixel, side counts and nulls.
 
 While it's lit the controller ignores live DDP data (`lor: 2`), so stop FPP playback first. **Done (restore)** unfreezes the segment, restores the brightness and turns live data back on; leaving the page does the same, and a reboot always does. Nothing is written to the controller's config or presets. The port must be covered by a single WLED segment.
+
+**Send to xLights** writes the saved measurements back into the layout. It lists the changes first: for every port with a saved model, each model's start channel, each Window Frame's top/side/bottom counts and start corner and direction, and the nulls in each gap resized, added (copied from an existing null) or removed so they match the measured spare pixels (the earlier model's post-null, then the later one's pre-null). **Write into show folder** (Chrome or Edge on the Mac, with xLights closed) checks the folder still holds the file last uploaded, saves it as `xlights_rgbeffects.before-boundary-finder-<time>.xml`, writes the new one and updates the app's copy; **Download file** is the fallback. Left and right sides that differ get the longer count, since a Window Frame has one side count. After that, run Validate and Fix to push the segments to WLED, and re-render the sequences for FPP.
 
 Saved measurements live in `/data/measure/plan.json`. **Start over from xLights** throws them away and builds a fresh plan from the xLights layout last uploaded on the home page: every WLED port that carries a Window Frame model, each model at its port-relative pixel (the port comes from the controller's live WLED outputs), frames with xLights' top/side/bottom counts and start corner and direction (bottom right, counter-clockwise when xLights doesn't say). Gaps (nulls) start as the earlier model's post-null. So after moving props or editing nulls in xLights, upload the show folder again first. With no upload, the bundled 2026 guesses (`src/main/resources/measure/default-plan.json`) are used.
 

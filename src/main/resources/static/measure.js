@@ -634,6 +634,78 @@ function markdownTable() {
   return lines.join('\n');
 }
 
+// ── Send to xLights ────────────────────────────────────────────────────────
+
+let xl = null;   // last preview: { changes, warnings, xml, baseSha256 }
+
+function fillList(ul, lines) {
+  ul.replaceChildren(...lines.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+}
+
+async function previewXLights() {
+  try {
+    xl = await api('xlights', { method: 'POST' });
+  } catch (e) {
+    setStatus('Could not prepare the xLights changes: ' + e.message, true);
+    return;
+  }
+  fillList($('xlChanges'), xl.changes.length ? xl.changes : ['No changes: xLights already matches the saved measurements.']);
+  fillList($('xlWarnings'), xl.warnings);
+  $('xlWriteBtn').hidden = !window.showDirectoryPicker || !xl.changes.length;
+  $('xlDownloadBtn').hidden = !xl.changes.length;
+  $('xlPanel').hidden = false;
+  if (!window.showDirectoryPicker && xl.changes.length) {
+    setStatus('This browser can\'t write into a folder: use Chrome or Edge on the Mac, or download the file.');
+  }
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function writeXLights() {
+  if (!xl) return;
+  let dir;
+  try {
+    dir = await window.showDirectoryPicker({ id: 'xlights-show', mode: 'readwrite' });
+  } catch (e) {
+    if (e.name !== 'AbortError') setStatus('Could not open the folder: ' + e.message, true);
+    return;
+  }
+  try {
+    const fh = await dir.getFileHandle('xlights_rgbeffects.xml');
+    const current = await (await fh.getFile()).text();
+    if (await sha256Hex(current) !== xl.baseSha256) {
+      setStatus('That folder\'s xlights_rgbeffects.xml isn\'t the one last uploaded (wrong folder, or xLights saved since). Nothing was written. Upload the folder again on the home page, then send again.', true);
+      return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = await dir.getFileHandle(`xlights_rgbeffects.before-boundary-finder-${stamp}.xml`, { create: true });
+    let w = await backup.createWritable();
+    await w.write(current);
+    await w.close();
+    w = await fh.createWritable();
+    await w.write(xl.xml);
+    await w.close();
+    await api('xlights?save=true', { method: 'POST' });
+    $('xlPanel').hidden = true;
+    setStatus(`Written to ${dir.name} (backup: xlights_rgbeffects.before-boundary-finder-${stamp}.xml). Open xLights to check, then run Validate and Fix on the home page, and re-render the sequences.`);
+  } catch (e) {
+    setStatus('Could not write the file: ' + e.message, true);
+  }
+}
+
+function downloadXLights() {
+  if (!xl) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([xl.xml], { type: 'application/xml' }));
+  a.download = 'xlights_rgbeffects.xml';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setStatus('Downloaded. With xLights closed, back up your show folder\'s xlights_rgbeffects.xml, replace it with this one, then upload the folder again on the home page.');
+}
+
 // ── Wiring ─────────────────────────────────────────────────────────────────
 
 async function init() {
@@ -676,9 +748,13 @@ async function init() {
       setStatus('Clipboard blocked; long-press the results table to copy it instead.', true);
     }
   };
+  $('xlBtn').onclick = previewXLights;
+  $('xlWriteBtn').onclick = writeXLights;
+  $('xlDownloadBtn').onclick = downloadXLights;
   $('resetBtn').onclick = async () => {
     if (!confirm('Throw away all measurements and start again from the xLights layout last uploaded on the home page?')) return;
     plan = await api('plan', { method: 'DELETE' });
+    $('xlPanel').hidden = true;
     plan.controllers.forEach((c) => c.ports.forEach((p) => p.items.forEach(inferOrientation)));
     sel = { c: 0, p: 0, i: 0 };
     step = 0;
