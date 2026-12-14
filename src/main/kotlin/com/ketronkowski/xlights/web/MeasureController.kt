@@ -23,6 +23,7 @@ data class MeasureStopRequest(
     val port: Int? = null,
     val restoreOn: Boolean? = null,
     val restoreBri: Int? = null,
+    val offSegments: List<Int>? = null,
 )
 data class MeasureError(val error: String)
 data class XLightsChanges(val changes: List<String>, val warnings: List<String>, val xml: String, val baseSha256: String, val saved: Boolean)
@@ -41,7 +42,7 @@ class MeasureController(
         measureService.paint(req.ip, req.ranges, req.brightness)
 
     @PostMapping("/stop")
-    fun stop(@RequestBody req: MeasureStopRequest) = measureService.stop(req.ip, req.port, req.restoreOn, req.restoreBri)
+    fun stop(@RequestBody req: MeasureStopRequest) = measureService.stop(req.ip, req.port, req.restoreOn, req.restoreBri, req.offSegments)
 
     @GetMapping("/sessions")
     fun sessions(): List<MeasureTarget> = measureService.activeSessions()
