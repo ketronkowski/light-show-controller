@@ -677,12 +677,14 @@ async function init() {
     }
   };
   $('resetBtn').onclick = async () => {
-    if (!confirm('Throw away all measurements and go back to the starting guesses?')) return;
+    if (!confirm('Throw away all measurements and start again from the xLights layout last uploaded on the home page?')) return;
     plan = await api('plan', { method: 'DELETE' });
+    plan.controllers.forEach((c) => c.ports.forEach((p) => p.items.forEach(inferOrientation)));
     sel = { c: 0, p: 0, i: 0 };
     step = 0;
     renderPortSelect();
     changed();
+    if (plan.note) setStatus(plan.note);
   };
   // Leaving the page with the lights frozen would keep FPP locked out until reboot.
   window.addEventListener('pagehide', () => {

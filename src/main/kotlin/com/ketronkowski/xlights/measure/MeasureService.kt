@@ -3,6 +3,7 @@ package com.ketronkowski.xlights.measure
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ketronkowski.xlights.domain.WledDevice
 import com.ketronkowski.xlights.wled.WledApiClient
+import com.ketronkowski.xlights.xlights.XLightsConfigParser
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
@@ -46,9 +47,11 @@ class MeasureService(
     private val apiClient: WledApiClient,
     private val objectMapper: ObjectMapper,
     @Value("\${xlights.data-dir}") dataDir: String,
+    private val parser: XLightsConfigParser = XLightsConfigParser(),
 ) {
     private val log = LoggerFactory.getLogger(MeasureService::class.java)
     private val planFile: Path = Path.of(dataDir, "measure", "plan.json")
+    private val xlightsDir: Path = Path.of(dataDir, "xlights")
 
     private data class Session(val target: MeasureTarget, val originalOn: Boolean, val originalBri: Int)
 
@@ -107,7 +110,7 @@ class MeasureService(
     // ── Plan + results persistence ──────────────────────────────────────────
 
     fun loadPlan(): String =
-        if (planFile.exists()) planFile.readText() else defaultPlan()
+        if (planFile.exists()) planFile.readText() else startingPlan()
 
     fun savePlan(json: String) {
         require(json.length <= MAX_PLAN_BYTES) { "Plan is larger than $MAX_PLAN_BYTES bytes" }
@@ -123,7 +126,43 @@ class MeasureService(
 
     fun resetPlan(): String {
         Files.deleteIfExists(planFile)
-        return defaultPlan()
+        return startingPlan()
+    }
+
+    /**
+     * The plan a fresh pass starts from: built from the uploaded xLights layout and the
+     * controllers' live WLED outputs, or the bundled 2026 guesses if there's no upload
+     * (or it has no Window Frame models on a reachable controller).
+     */
+    private fun startingPlan(): String {
+        if (!xlightsDir.resolve("xlights_networks.xml").exists() || !xlightsDir.resolve("xlights_rgbeffects.xml").exists()) {
+            return defaultPlan()
+        }
+        return try {
+            val controllers = parser.parse(xlightsDir)
+            val label = runCatching {
+                objectMapper.readTree(xlightsDir.resolve("upload-meta.json").toFile()).path("folderLabel").asText(null)
+            }.getOrNull()
+            val plan = MeasurePlanBuilder.build(
+                controllers, label,
+                bussesOf = { c ->
+                    runCatching { apiClient.fetchDevice(c.ipAddress!!).busses }
+                        .onFailure { log.warn("Boundary finder plan: {} unreachable: {}", c.name, it.message) }
+                        .getOrNull()
+                },
+                channelsPerPixel = { c -> if (c.models.isNotEmpty() && c.models.all { it.bytesPerNode == 4 }) 4 else 3 },
+            )
+            @Suppress("UNCHECKED_CAST")
+            if ((plan["controllers"] as List<Any>).isEmpty()) {
+                log.warn("Boundary finder plan: no Window Frame models on a reachable controller; using the bundled guesses")
+                defaultPlan()
+            } else {
+                objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(plan)
+            }
+        } catch (e: Exception) {
+            log.warn("Boundary finder plan: could not build from the xLights upload, using the bundled guesses: {}", e.message)
+            defaultPlan()
+        }
     }
 
     private fun defaultPlan(): String =

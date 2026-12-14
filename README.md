@@ -101,7 +101,7 @@ A controller that xLights lists with vendor or model `FPP` (or any non-WLED cont
 | `POST` | `/api/measure/start` | Boundary finder: take over one port (`lor: 2`, measuring brightness) |
 | `POST` | `/api/measure/paint` | Set that port's pixels from port-relative color ranges (`seg.i`) |
 | `POST` | `/api/measure/stop` | Unfreeze the segment, restore brightness, accept live data again |
-| `GET` / `PUT` / `DELETE` | `/api/measure/plan` | Read, save, or reset to default the measuring plan and results |
+| `GET` / `PUT` / `DELETE` | `/api/measure/plan` | Read, save, or rebuild from the uploaded xLights layout the measuring plan and results |
 | `POST` | `/api/system/reset` | Factory reset: every reachable WLED device to hardware-default segments + delete all backups and the uploaded config (no backup taken first) |
 
 ### Boundary finder (`/measure.html`)
@@ -126,7 +126,7 @@ Left and right, and top and bottom, are measured separately because they don't a
 
 While it's lit the controller ignores live DDP data (`lor: 2`), so stop FPP playback first. **Done (restore)** unfreezes the segment, restores the brightness and turns live data back on; leaving the page does the same, and a reboot always does. Nothing is written to the controller's config or presets. The port must be covered by a single WLED segment.
 
-The starting plan (`src/main/resources/measure/default-plan.json`) holds the 2026 window mapping on Octa6; saved measurements live in `/data/measure/plan.json`.
+Saved measurements live in `/data/measure/plan.json`. **Start over from xLights** throws them away and builds a fresh plan from the xLights layout last uploaded on the home page: every WLED port that carries a Window Frame model, each model at its port-relative pixel (the port comes from the controller's live WLED outputs), frames with xLights' top/side/bottom counts and start corner and direction (bottom right, counter-clockwise when xLights doesn't say). Gaps (nulls) start as the earlier model's post-null. So after moving props or editing nulls in xLights, upload the show folder again first. With no upload, the bundled 2026 guesses (`src/main/resources/measure/default-plan.json`) are used.
 
 ## Running locally
 
