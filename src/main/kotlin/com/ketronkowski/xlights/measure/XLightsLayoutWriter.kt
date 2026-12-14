@@ -68,7 +68,12 @@ object XLightsLayoutWriter {
         where: String, changes: MutableList<String>, warnings: MutableList<String>,
     ) {
         fun oldSlot(m: XLightsModel) = Slot((m.startChannel - 1) / bpp - bus.start, m.channelCount / bpp)
-        val onPort = xc.models.filter { val s = oldSlot(it); s.start >= 0 && s.start < bus.len }
+        // Models on this port: by old position, but never one xLights puts on another port
+        // (a port that grew today would otherwise swallow the next port's first model).
+        val onPort = xc.models.filter {
+            val s = oldSlot(it)
+            s.start >= 0 && s.start < bus.len && (doc.controllerPort(it.name) ?: portNo) == portNo
+        }
         val nulls = onPort.filter { it.isNull || NULL_NAME.containsMatchIn(it.name) }
 
         // 1. Each measured model: its new position and node count.
@@ -265,6 +270,13 @@ internal class XmlModels(xml: String) {
     fun has(name: String) = find(name) != null
 
     fun attr(name: String, key: String): String? = find(name)?.let { attrs(it)[key] }
+
+    /** The model's xLights controller port (`<ControllerConnection Port="N">`), if it has one. */
+    fun controllerPort(name: String): Int? {
+        val t = find(name) ?: return null
+        val el = sb.substring(t.start, t.elementEnd)
+        return Regex("""<ControllerConnection\b[^>]*\sPort\s*=\s*"(\d+)"""").find(el)?.groupValues?.get(1)?.toIntOrNull()
+    }
 
     fun anyNullName(): String? = tags().map { attrs(it) }
         .firstOrNull { it["LayoutGroup"].equals("Nulls", true) || (it["name"] ?: "").startsWith("Null", true) }?.get("name")
