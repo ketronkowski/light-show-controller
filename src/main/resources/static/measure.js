@@ -677,7 +677,7 @@ async function writeXLights() {
     const fh = await dir.getFileHandle('xlights_rgbeffects.xml');
     const current = await (await fh.getFile()).text();
     if (await sha256Hex(current) !== xl.baseSha256) {
-      setStatus('That folder\'s xlights_rgbeffects.xml isn\'t the one last uploaded (wrong folder, or xLights saved since). Nothing was written. Upload the folder again on the home page, then send again.', true);
+      setStatus('That folder\'s xlights_rgbeffects.xml isn\'t the one last uploaded (wrong folder, or xLights saved since). Nothing was written. Upload the folder again on the Controllers tab, then send again.', true);
       return;
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -690,7 +690,7 @@ async function writeXLights() {
     await w.close();
     await api('xlights?save=true', { method: 'POST' });
     $('xlPanel').hidden = true;
-    setStatus(`Written to ${dir.name} (backup: xlights_rgbeffects.before-boundary-finder-${stamp}.xml). Open xLights to check, then run Validate and Fix on the home page, and re-render the sequences.`);
+    setStatus(`Written to ${dir.name} (backup: xlights_rgbeffects.before-boundary-finder-${stamp}.xml). Open xLights to check, then on the Controllers tab upload the folder, tap Refresh Status, select the controller and tap Update Selected, and re-render the sequences.`);
   } catch (e) {
     setStatus('Could not write the file: ' + e.message, true);
   }
@@ -703,7 +703,7 @@ function downloadXLights() {
   a.download = 'xlights_rgbeffects.xml';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  setStatus('Downloaded. With xLights closed, back up your show folder\'s xlights_rgbeffects.xml, replace it with this one, then upload the folder again on the home page.');
+  setStatus('Downloaded. With xLights closed, back up your show folder\'s xlights_rgbeffects.xml, replace it with this one, then upload the folder again on the Controllers tab.');
 }
 
 // ── Wiring ─────────────────────────────────────────────────────────────────
@@ -752,7 +752,7 @@ async function init() {
   $('xlWriteBtn').onclick = writeXLights;
   $('xlDownloadBtn').onclick = downloadXLights;
   $('resetBtn').onclick = async () => {
-    if (!confirm('Throw away all measurements and start again from the xLights layout last uploaded on the home page?')) return;
+    if (!confirm('Throw away all measurements and start again from the xLights layout last uploaded on the Controllers tab?')) return;
     plan = await api('plan', { method: 'DELETE' });
     $('xlPanel').hidden = true;
     plan.controllers.forEach((c) => c.ports.forEach((p) => p.items.forEach(inferOrientation)));
