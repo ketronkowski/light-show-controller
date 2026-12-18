@@ -46,14 +46,35 @@ class PreShowScheduler(
             return
         }
         try {
-            service.run(pass.name, NotifyPolicy(pass.pushAlways, pass.emailAlways), pass.layers)
+            runWaitingIfBusy(pass)
         } catch (e: PreShowBusyException) {
-            log.warn("Pre-show '{}' skipped: another run is still going", pass.name)
+            log.warn("Pre-show '{}' skipped: another run was still going after {} s", pass.name, props.busyWaitSeconds)
         } catch (e: Exception) {
             log.error("Pre-show '{}' failed", pass.name, e)
             ha.notify("Pre-show ${pass.name}: check crashed", "The pre-show check could not finish: ${e.brief()}")
         }
     }
+
+    /**
+     * Runs the pass; if another run holds the lock, waits up to [PreShowProperties.busyWaitSeconds]
+     * for it to finish and tries once more. Throws [PreShowBusyException] if it is still busy.
+     */
+    private fun runWaitingIfBusy(pass: PreShowProperties.PassSchedule) {
+        val policy = NotifyPolicy(pass.pushAlways, pass.emailAlways)
+        try {
+            service.run(pass.name, policy, pass.layers)
+            return
+        } catch (e: PreShowBusyException) {
+            if (props.busyWaitSeconds <= 0) throw e
+            log.info("Pre-show '{}': another run is still going, waiting up to {} s", pass.name, props.busyWaitSeconds)
+        }
+        val deadline = System.nanoTime() + props.busyWaitSeconds * 1_000_000_000L
+        while (service.busy && System.nanoTime() < deadline) sleep(BUSY_POLL_MS)
+        service.run(pass.name, policy, pass.layers)
+    }
+
+    /** Overridable in tests. */
+    internal var sleep: (Long) -> Unit = { Thread.sleep(it) }
 
     internal fun inSeason(day: LocalDate): Boolean =
         (props.seasonStart == null || !day.isBefore(props.seasonStart)) &&
@@ -63,5 +84,9 @@ class PreShowScheduler(
     private fun killSwitchOff(): Boolean {
         if (props.ha.enabledEntity.isBlank() || !ha.configured) return false
         return runCatching { ha.state(props.ha.enabledEntity).path("state").asText() == "off" }.getOrDefault(false)
+    }
+
+    companion object {
+        private const val BUSY_POLL_MS = 2_000L
     }
 }

@@ -40,6 +40,12 @@ data class PreShowProperties(
     val wifi: GuestWifi = GuestWifi(),
     /** Run files older than this many days are deleted. */
     val keepDays: Long = 60,
+    /**
+     * A scheduled pass that finds another run still going waits up to this long for it to
+     * finish, then runs once; 0 = skip at once. Kept short so a late pass can't drift into
+     * the next one (the 4:30 camera pass can run to about 4:38, the jukebox pass is at 4:38).
+     */
+    val busyWaitSeconds: Long = 120,
 ) {
     data class PassSchedule(
         val name: String,
