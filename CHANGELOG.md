@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/ketronkowski/light-show-controller/compare/v2.1.0...v2.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* let a scheduled pre-show pass wait for a running pass instead of skipping ([#91](https://github.com/ketronkowski/light-show-controller/issues/91)) ([a9e0c6f](https://github.com/ketronkowski/light-show-controller/commit/a9e0c6f69c248891c9d382d93121dc74c185778f))
+
 ## [2.1.0](https://github.com/ketronkowski/light-show-controller/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
